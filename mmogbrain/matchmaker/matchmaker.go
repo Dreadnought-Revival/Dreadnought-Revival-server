@@ -673,10 +673,20 @@ func (m *Matchmaker) tick() error {
 	// battle server reads it once into its GameState, see fleetTierURLValue),
 	// so Recruit, Veteran and Legendary fleets never share a match.
 	// And by pvp_only: the PvP-only pool never shares a match (pvp_only.go).
+	//
+	// Longest wait first. With every battle server busy (dn-dedicated's
+	// memory cap, 503 "battle server capacity reached") a freed server goes to
+	// the first group that is ready, so the order decides who gets it. It was
+	// the GROUP BY order -- alphabetical by mode -- and on 2026-11-29 a
+	// Veteran Team Elimination player waited 20:03:27-20:08:22 at 8/8 servers
+	// while Onslaught (20:04, 20:06) and TDM (20:09) players who queued after
+	// him got the freed servers. datetime() puts both stored formats
+	// (datetime('now') and RFC 3339) on one scale.
 	rows, err := m.DB.Query(`
 		SELECT game_mode, tier_min, fleet_type, pvp_only, COUNT(*) as cnt, MIN(queued_at)
 		FROM queue_entries WHERE status='waiting'
 		GROUP BY game_mode, tier_min, fleet_type, pvp_only
+		ORDER BY MIN(datetime(queued_at)), game_mode, fleet_type
 	`)
 	if err != nil {
 		return fmt.Errorf("queue query: %w", err)

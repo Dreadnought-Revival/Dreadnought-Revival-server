@@ -381,6 +381,9 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 		"instances":  len(s.Manager.List()),
 		"ports_used": s.Manager.PortsInUse(),
 		"capacity":   s.Manager.PortCapacity(),
+		// The battle-server cap in force now (0 = none); with the automatic
+		// cap it follows the machine's memory.
+		"max_instances": s.Manager.MaxInstancesNow(),
 	})
 }
 

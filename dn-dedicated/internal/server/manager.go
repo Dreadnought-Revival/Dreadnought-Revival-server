@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +29,8 @@ type ManagerConfig struct {
 	// process of ~1.45 GB, and the port range alone allowed 101 of them: nine
 	// "running" hosts were enough for the OOM killer to take a live match on
 	// 2026-09-24. Start refuses with ErrAtCapacity at the cap.
+	// AutoMaxInstances (-1, the default) makes the cap follow the memory the
+	// machine has right now (MaxInstancesNow).
 	MaxInstances int
 
 	// Master is optional. When nil, instances run without being registered in
@@ -431,29 +435,106 @@ func (m *Manager) releasePort(port int) {
 // already running.
 var ErrAtCapacity = errors.New("battle server capacity reached")
 
-// AtCapacity reports whether MaxInstances battle servers are running. Racy by
-// nature (a slot can free or fill right after), which is fine for a cap whose
-// point is not to run out of memory.
-func (m *Manager) AtCapacity() bool {
-	if m.cfg.MaxInstances <= 0 {
-		return false
+// AutoMaxInstances as ManagerConfig.MaxInstances: the cap is worked out from
+// the machine's memory on every start (DefaultMaxInstances), so memory given
+// to the container while dn-dedicated runs raises it without a restart
+// (operator 2026-11-29: 16 -> 24 GB after the 8-server cap held queues for
+// minutes).
+const AutoMaxInstances = -1
+
+const (
+	// hostMemoryBytes is what one battle server is budgeted: measured 1.27-1.48
+	// GB per Wine host (2026-11-29, five running), ~1.45 GB on 2026-09-24.
+	hostMemoryBytes = 1600 << 20
+	// reservedMemoryBytes is kept for the rest of the stack (mmogbrain,
+	// gateway, the other services, the Wine prefix's shared processes).
+	reservedMemoryBytes = 2 << 30
+)
+
+// Read through variables so tests can stand in a machine.
+var (
+	totalMemory     = totalMemoryBytes
+	availableMemory = availableMemoryBytes
+	cpuCount        = usableCPUs
+)
+
+// countCPUList counts the CPUs in a cpuset list such as "0-5,8-13"; 0 when
+// it cannot be read.
+func countCPUList(list string) int {
+	n := 0
+	for _, part := range strings.Split(list, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		lo, hi, isRange := strings.Cut(part, "-")
+		a, err := strconv.Atoi(lo)
+		if err != nil {
+			return 0
+		}
+		b := a
+		if isRange {
+			if b, err = strconv.Atoi(hi); err != nil || b < a {
+				return 0
+			}
+		}
+		n += b - a + 1
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return len(m.instances) >= m.cfg.MaxInstances
+	return n
 }
 
-// DefaultMaxInstances sizes the cap from physical memory: ~1.6 GB per battle
-// server (measured ~1.45 GB per Wine host) after keeping 2 GB for the rest of
-// the stack. 0 when memory cannot be read (no cap).
+// MaxInstancesNow is the cap in force right now: the configured number, or
+// for AutoMaxInstances the one the current memory allows. 0 = no cap.
+func (m *Manager) MaxInstancesNow() int {
+	if m.cfg.MaxInstances == AutoMaxInstances {
+		return DefaultMaxInstances()
+	}
+	if m.cfg.MaxInstances < 0 {
+		return 0
+	}
+	return m.cfg.MaxInstances
+}
+
+// AtCapacity reports whether no further battle server may start: the cap
+// (MaxInstancesNow) is reached, or -- with the automatic cap -- the memory
+// actually free right now would not hold one more host, whatever the
+// arithmetic says (hosts above their budget, or something else using
+// memory). Racy by nature (a slot can free or fill right after), which is
+// fine for a cap whose point is not to run out of memory.
+func (m *Manager) AtCapacity() bool {
+	limit := m.MaxInstancesNow()
+	m.mu.RLock()
+	running := len(m.instances)
+	m.mu.RUnlock()
+	if limit > 0 && running >= limit {
+		return true
+	}
+	if m.cfg.MaxInstances == AutoMaxInstances {
+		if avail := availableMemory(); avail > 0 && avail < hostMemoryBytes {
+			return true
+		}
+	}
+	return false
+}
+
+// DefaultMaxInstances sizes the cap from the machine as it is now:
+// hostMemoryBytes per battle server after reservedMemoryBytes for the rest of
+// the stack, and at most one per usable CPU. 0 when memory cannot be read (no
+// cap).
+//
+// GUESS: one host per CPU. Measured 0.58-0.90 of a core per running host
+// (lifetime average, three hosts, 2026-11-29), so 12 hosts on 12 CPUs use
+// about 7-11 of them and leave the rest for the stack; 14 by memory alone
+// would not (operator: the container must not be run at 100% CPU).
 func DefaultMaxInstances() int {
-	total := totalMemoryBytes()
+	total := totalMemory()
 	if total <= 0 {
 		return 0
 	}
-	const perHost = 1600 << 20
-	const reserve = 2 << 30
-	n := int((total - reserve) / perHost)
+	n := int((total - reservedMemoryBytes) / hostMemoryBytes)
+	if cpus := cpuCount(); cpus > 0 && n > cpus {
+		n = cpus
+	}
 	if n < 1 {
 		n = 1
 	}
