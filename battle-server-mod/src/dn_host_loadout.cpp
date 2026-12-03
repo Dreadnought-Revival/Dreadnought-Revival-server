@@ -2753,12 +2753,30 @@ static void OnslaughtCreepTick(uint8_t *gm) {
     }
     if (!st.firstWave) {
       st.firstWave = true;
-      Logf("onslaught creeps: first wave (max small %d / mid %d / big %d per team)", maxN[0], maxN[1], maxN[2]);
+      // The fighters all at once; the assault and command ships ONE per team,
+      // the rest through the top-up below at the mode's own interval (+0xA74,
+      // 8 s for assault ships). A map can have a single assault-ship point
+      // per team (Glacier: ONS_AITargetM_Spawn_T1/_T2), and with
+      // AllowCreepSpawnWhenColliding six ships were spawned there in the same
+      // 60 ms (host log 2026-12-02 22:13:53). The operator saw "3 assault
+      // ships stacked on my team"; that team's six stayed alive all match,
+      // while the enemy's, destroyed and respawned one by one every 8 s,
+      // looked fine -- so the stack is (inferred, not measured) ships spawned
+      // inside each other that never got free. Spawned one at a time, each
+      // clears the point first: on a smoke host (Glacier, 2026-12-02) the
+      // six came 8-9 s apart and the tracked one flew its route.
+      Logf("onslaught creeps: first wave (max small %d / mid %d / big %d per team; mid/big one per team now, "
+           "the rest every %d / %d s)", maxN[0], maxN[1], maxN[2], every[1], every[2]);
       for (int t = 1; t <= 2; ++t)
-        for (int k = 0; k < 3; ++k)
-          for (int n = alive[t - 1][k]; n < maxN[k]; ++n)
+        for (int k = 0; k < 3; ++k) {
+          int want = k == 0 ? maxN[k] : (alive[t - 1][k] < 1 && maxN[k] > 0 ? 1 : 0);
+          for (int n = k == 0 ? alive[t - 1][k] : 0; n < want; ++n)
             if (!SpawnOnslaughtCreep(gm, gs, t, k, true))
               break;
+          // the top-up's clock starts now, so the second one follows after
+          // the interval, not on the next tick
+          st.missingSince[t - 1][k] = now;
+        }
       return;
     }
     for (int t = 1; t <= 2; ++t)
