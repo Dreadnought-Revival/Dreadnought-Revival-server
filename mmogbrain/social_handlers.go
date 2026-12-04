@@ -276,6 +276,9 @@ func handleChatMethod(r socialRequest) map[string]any {
 		if body == "" {
 			return socialError("empty message")
 		}
+		if isMatchChatChannel(name) {
+			body = decodeMatchChatText(body)
+		}
 		// Queue commands (/pvp-only, /pvp, /queue, /help; queue_prefs.go)
 		// are answered to the sender only, and not stored or relayed.
 		if chatQueueCommand(r.peer, body) {
