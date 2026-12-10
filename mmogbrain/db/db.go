@@ -726,6 +726,27 @@ var migrations = []string{
 	// a code was accepted for, so a code works once.
 	`ALTER TABLE staff ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE staff ADD COLUMN totp_step INTEGER NOT NULL DEFAULT 0`,
+	// Who was put into which match, kept after the slot goes (2026-12-09,
+	// battle_member.go). A slot is deleted by the player's YA_LeaveMatchmaking,
+	// which the client also sends on reaching the hangar, so a slot alone
+	// cannot say whether a player joining a host belongs there: a reconnect
+	// whose routine leave came first would look like a stranger. Filled by a
+	// trigger on every slot insert (matchmaker, backfill, custom rooms alike),
+	// and once from the slots there are now.
+	`CREATE TABLE IF NOT EXISTS match_members (
+		match_id TEXT NOT NULL,
+		user_id  TEXT NOT NULL,
+		added_at TEXT NOT NULL DEFAULT (datetime('now')),
+		PRIMARY KEY (match_id, user_id)
+	)`,
+	`CREATE TRIGGER IF NOT EXISTS match_slots_member
+	AFTER INSERT ON match_slots
+	BEGIN
+		INSERT OR IGNORE INTO match_members(match_id, user_id) VALUES (NEW.match_id, NEW.user_id);
+	END`,
+	`INSERT OR IGNORE INTO match_members(match_id, user_id) SELECT match_id, user_id FROM match_slots`,
+	// The host's -MatchID is how a battle server names its match (/battle/*).
+	`CREATE INDEX IF NOT EXISTS matches_battle_match_id ON matches(battle_match_id)`,
 }
 
 func Open(path string) (*sql.DB, error) {

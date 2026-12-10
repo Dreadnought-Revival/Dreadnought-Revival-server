@@ -540,11 +540,28 @@ func currentMmogMatchmakingStatus(playerPID string) mmogMatchmakingStatus {
 	cutoff := time.Now().UTC().Add(-matchmaker.MaxMatchLifetime).Format(time.RFC3339)
 	var createdAt string
 	var readyAt sql.NullString
+	// Nor a match the player has already finished: their result for it is in
+	// (battle_results, keyed by the host's match id). The slot outlives the
+	// match until the player's client, back in the hangar, sends its routine
+	// YA_LeaveMatchmaking -- which can take 25-30 s on a slow PC. A squad
+	// whose leader got there first and queued again armed every member, and
+	// the slow member's connection found that old slot "matched": it was sent
+	// YA_Connect to the finished match's port, the squad was flagged "match
+	// found" and stopped searching, and the port, freed by the member's leave a
+	// moment later, went to another queue's new host, which the member then
+	// joined (2026-12-09 19:09: a Legendary TDM squad member landed in a
+	// Veteran Turbo TDM; match 7bea8788, port 7903, results in at 19:08:07).
+	//
+	// Not for Team Elimination: the mod plays its rounds on one host and each
+	// round's results come in while the match goes on (battle_result.go, ids
+	// "<id>-r<n>"), so a result there does not mean the player is done.
 	err := database.QueryRow(`
 		SELECT m.id,m.server_ip,m.server_port,m.game_mode,m.map,ms.team,m.created_at,m.server_ready_at
 		FROM match_slots ms
 		JOIN matches m ON ms.match_id=m.id
 		WHERE ms.user_id=? AND m.status='active' AND datetime(m.created_at) >= datetime(?)
+		  AND NOT (m.game_mode <> 'TE' AND m.battle_match_id <> '' AND EXISTS (
+		    SELECT 1 FROM battle_results b WHERE b.match_id=m.battle_match_id AND b.user_id=ms.user_id))
 		ORDER BY ms.joined_at DESC
 		LIMIT 1
 	`, playerPID, cutoff).Scan(&matched.matchID, &matched.serverIP, &matched.serverPort,

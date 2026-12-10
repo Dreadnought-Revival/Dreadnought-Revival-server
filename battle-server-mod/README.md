@@ -72,6 +72,7 @@ files (beside the executable, or the matching `DN_HOST_*=1` variable) remain:
 | `dn_host_no_ons_ability_slots.txt`, `dn_host_no_ons_gun_log.txt` | Off-switches for the bot controller hook (Onslaught ability guard and, since 2026-11-16, the refusal of another ship type's controller values) and the command ship gun log |
 | `dn_host_no_conquest_capture_log.txt` | Turns off the Conquest capture/speed diagnostic |
 | `dn_host_no_net_stats.txt` | Turns off the per-player network log (a hook on the engine's per-frame network path; new) |
+| `dn_host_no_member_kick.txt` | Off-switch for turning away players mmogbrain's `/battle/player` answers `member=0` for (not put into this match: a stale `YA_Connect` into a reused port; 2026-12-09, not yet verified live). With it the verdict is only logged (`membership: ...`) |
 
 A new feature gets no switch unless it is genuinely risky, and an off-switch
 is removed once a live match has confirmed its feature. The 38 removed

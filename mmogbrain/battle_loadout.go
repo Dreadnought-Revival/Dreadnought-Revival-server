@@ -290,6 +290,17 @@ func battlePlayerHandler(w http.ResponseWriter, r *http.Request) {
 	// (ladder entry 1 starts at 1000), but 0 is never replicated, so a
 	// reputation of 0 is sent as 1 (battleHostReputation).
 	_, _ = fmt.Fprintf(w, "rep=%d\n", battleHostReputation(state.currentXP))
+	// member= (last, after the original lines) says whether the server put
+	// this player into the host's match (battle_member.go); only when the
+	// match is known. The mod turns away a member=0 player -- a stale
+	// YA_Connect, not a member of this match.
+	if member, known := battleMatchMember(pid, strings.TrimSpace(r.URL.Query().Get("match"))); known {
+		v := 0
+		if member {
+			v = 1
+		}
+		_, _ = fmt.Fprintf(w, "member=%d\n", v)
+	}
 }
 
 // battleHostReputation is the reputation the host writes for a player. See the

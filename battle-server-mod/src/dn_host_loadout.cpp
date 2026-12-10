@@ -5934,12 +5934,63 @@ static void SetPlayerReputation(uint8_t *pc, const char *pid, const char *body) 
   }
 }
 
+// Membership (2026-12-09). The host lets in anyone who connects, and a client
+// holding a stale YA_Connect joins whatever host now listens on that port: a
+// Legendary TDM squad member was sent to his finished match's port 7903, the
+// port went to a Veteran Turbo TDM formed 16 s later, and he played that one
+// (mmogbrain battle_member.go; the stale push itself is fixed there). So
+// /battle/player says member=0 for a player the server never put into this
+// match (match = this host's -MatchID), and the host closes that player's
+// connection: the client shows "host closed the connection" and goes back to
+// the hangar, as when a host shuts down. No member= line (an unknown match,
+// an older mmogbrain) or no answer at all lets the player in.
+//
+// UNetConnection::Close 0x1A57E30 (.pdata 0x1A57E30-0x1A57E60, cold chunk
+// 0x1A57E60-0x1A57F1F), found by its own log line "UNetConnection::Close: %s,
+// Channels: %i, Time: %s" that every host log carries; (this) only. It closes
+// the control channel, sets the connection's state to closed (+0x124 = 1) and
+// flushes; the net driver then logs the player out on its next tick. No vtable
+// holds it (vtslot.py), so it is called directly, as the engine does.
+//
+// Off-switch dn_host_no_member_kick.txt / DN_HOST_NO_MEMBER_KICK=1 (turning
+// players away is the riskiest kind of change): the verdict is then only logged.
+#define RVA_NETCONN_CLOSE 0x1A57E30
+typedef void(__fastcall *tNetConnClose)(void *conn);
+static bool TurnAwayNonMember(uint8_t *pc, const char *pid, const char *match, const char *body) {
+  char v[8];
+  if (!FieldValue(body, "member", v, sizeof(v)) || strcmp(v, "0") != 0)
+    return false;
+  static int s_on = -1;
+  if (s_on < 0)
+    s_on = SwitchOn("DN_HOST_NO_MEMBER_KICK", "dn_host_no_member_kick.txt") ? 0 : 1;
+  if (!s_on) {
+    Logf("membership: controller %p (pid %s) is not in match %s -- let in (dn_host_no_member_kick)", pc, pid,
+         match);
+    return false;
+  }
+  __try {
+    if (!IsReadable(pc, OFF_PC_NETCONNECTION + 8))
+      return false;
+    uint8_t *conn = *(uint8_t **)(pc + OFF_PC_NETCONNECTION);
+    if (!conn || !IsReadable(conn, 0x128))
+      return false;
+    Logf("membership: controller %p (pid %s) is not in match %s (a stale address) -- closing its connection %p",
+         pc, pid, match, conn);
+    ((tNetConnClose)(g_base + RVA_NETCONN_CLOSE))(conn);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("membership: EXCEPTION 0x%08X closing the connection of controller %p", GetExceptionCode(), pc);
+    return false;
+  }
+}
+
 static void NamePlayer(uint8_t *gm, uint8_t *pc, PlayerSeen *seen) {
   seen->named = true; // one attempt per player, logged either way
   static wchar_t name[64];
   name[0] = 0;
   const char *source = "mmogbrain";
   char pid[80], path[288], body[1024], v[128], match[96];
+  match[0] = 0;
   if (PlayerPIDForController(pc, pid, sizeof(pid))) {
     // match= (the host's -MatchID) is for the fleet= line; without it
     // mmogbrain takes the player's running match.
@@ -5948,6 +5999,8 @@ static void NamePlayer(uint8_t *gm, uint8_t *pc, PlayerSeen *seen) {
     else
       _snprintf_s(path, sizeof(path), _TRUNCATE, "/battle/player?pid=%s", pid);
     if (HttpGetLoopback(path, body, sizeof(body))) {
+      if (TurnAwayNonMember(pc, pid, match, body))
+        return;
       if (FieldValue(body, "name", v, sizeof(v)) && v[0])
         MultiByteToWideChar(CP_UTF8, 0, v, -1, name, 32);
       SetCaptainDisplayInfo(pc, body);
