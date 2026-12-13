@@ -301,6 +301,21 @@ func adminCollectMetrics(database *sql.DB, days int, now time.Time) map[string]a
 		return err
 	}, sinceRFC)
 
+	// Players per fleet in the period: distinct players with a result in a
+	// match of that fleet (one player can count for several fleets).
+	fleetPlayers := map[string]int{}
+	each(`SELECT fleet_type, COUNT(DISTINCT user_id) FROM battle_results WHERE created_at >= ? AND fleet_type>0 GROUP BY 1`, func(rows *sql.Rows) error {
+		var f int32
+		var n int
+		err := rows.Scan(&f, &n)
+		if err == nil {
+			fleetPlayers[fleetTypeName(f)] += n
+		}
+		return err
+	}, since)
+
+	fleetReached := adminFleetReached(each, since)
+
 	outcomes := map[string]int{}
 	each(`SELECT outcome, COUNT(*) FROM battle_results WHERE created_at >= ? GROUP BY 1`, func(rows *sql.Rows) error {
 		var o string
@@ -434,6 +449,8 @@ func adminCollectMetrics(database *sql.DB, days int, now time.Time) map[string]a
 		"modes":             modes,
 		"hours_utc":         hours,
 		"fleets":            fleets,
+		"fleet_players":     fleetPlayers,
+		"fleet_reached":     fleetReached,
 		"outcomes":          outcomes,
 		"top_players":       top,
 		"maps":              maps,
@@ -490,4 +507,52 @@ func battleLogTailCrash(tail string) string {
 		return "access violation"
 	}
 	return ""
+}
+
+// adminFleetReached counts accounts by the highest fleet they have unlocked,
+// by the server's own rule (unlockedFleets, response_builders.go): Recruit
+// always, Veteran with a tier II-III ship, Legendary with a tier IV-V ship
+// (fleetUnlockTiers). "all" is every account, "active" only those seen in
+// the period (player_state.updated_at).
+func adminFleetReached(each func(string, func(*sql.Rows) error, ...any), since string) map[string]map[string]int {
+	highest := map[string]int32{}
+	active := map[string]bool{}
+	each(`SELECT user_id, updated_at >= ? FROM player_state`, func(rows *sql.Rows) error {
+		var pid string
+		var seen bool
+		err := rows.Scan(&pid, &seen)
+		if err == nil {
+			highest[pid] = 1
+			active[pid] = seen
+		}
+		return err
+	}, since)
+	each(`SELECT DISTINCT user_id, precast_loadout_id FROM player_ship_loadouts`, func(rows *sql.Rows) error {
+		var pid string
+		var id int32
+		err := rows.Scan(&pid, &id)
+		if err != nil {
+			return err
+		}
+		if _, known := highest[pid]; !known {
+			return nil
+		}
+		if tier, ok := shipTierForIDChecked(id); ok {
+			for fleet, r := range fleetUnlockTiers {
+				if tier >= r[0] && tier <= r[1] && fleet > highest[pid] {
+					highest[pid] = fleet
+				}
+			}
+		}
+		return nil
+	})
+	out := map[string]map[string]int{"all": {}, "active": {}}
+	for pid, f := range highest {
+		name := fleetTypeName(f)
+		out["all"][name]++
+		if active[pid] {
+			out["active"][name]++
+		}
+	}
+	return out
 }

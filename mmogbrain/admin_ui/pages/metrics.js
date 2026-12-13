@@ -55,6 +55,19 @@
       el('div', { class: 'muted', style: 'margin-top:8px' }, 'Seconds alive per ship type, as the battle server reports them. Matches from an older server mod split the time evenly over the ships flown (an estimate).'));
     const fl = ['Recruit', 'Veteran', 'Legendary'].map((f) => ({ label: f, value: m.fleets[f] || 0 }));
     $('mxFleets').replaceChildren(el('h3', {}, 'Matches by fleet'), bars(fl, { empty: 'No matches.', color: 'var(--s3)' }));
+    // Players per fleet in the range, and every account's highest fleet
+    // unlocked (the server's rule: Recruit always, Veteran with a tier II-III
+    // ship, Legendary with a tier IV-V ship).
+    const FLEETS = ['Recruit', 'Veteran', 'Legendary'];
+    const fp = m.fleet_players || {}, fr = m.fleet_reached || { all: {}, active: {} };
+    const sum = (o) => FLEETS.reduce((a, f) => a + (o[f] || 0), 0) || 1;
+    $('mxFleetPlayers').replaceChildren(el('h3', {}, 'Players by fleet played'),
+      bars(FLEETS.map((f) => ({ label: f, value: fp[f] || 0 })), { empty: 'No results in this range.', color: 'var(--s3)' }),
+      el('div', { class: 'muted', style: 'margin-top:8px' }, 'Distinct players with a match result in each fleet in this range; a player who played several fleets counts in each.'));
+    const ra = fr.all || {}, rr = fr.active || {};
+    $('mxFleetReached').replaceChildren(el('h3', {}, 'Highest fleet unlocked'),
+      bars(FLEETS.map((f) => ({ label: f, value: ra[f] || 0, text: `${fmt(ra[f] || 0)} · ${pct(ra[f] || 0, sum(ra))} (${fmt(rr[f] || 0)} active)` })), { empty: 'No accounts.', color: 'var(--s5)' }),
+      el('div', { class: 'muted', style: 'margin-top:8px' }, 'Every account by the highest fleet it has unlocked. "Active": seen in this range.'));
     $('mxOutcomes').replaceChildren(el('h3', {}, 'Results by outcome'),
       bars(Object.entries(m.outcomes).sort((a, b) => b[1] - a[1]).map(([o, n]) => ({ label: o, value: n })), { empty: 'No results.', color: 'var(--s4)' }));
 
@@ -88,7 +101,7 @@
       <section><h2>Per day (UTC)</h2><div class="charts" id="mxDaily"></div></section>
       <div class="charts wide"><div class="chart" id="mxHours"></div></div>
       <section><h2>Game modes</h2><div id="mxModes"></div></section>
-      <section><h2>Maps, ships and fleets</h2><div class="charts"><div class="chart" id="mxMaps"></div><div class="chart" id="mxShips"></div><div class="chart" id="mxFleets"></div><div class="chart" id="mxOutcomes"></div></div></section>
+      <section><h2>Maps, ships and fleets</h2><div class="charts"><div class="chart" id="mxMaps"></div><div class="chart" id="mxShips"></div><div class="chart" id="mxFleets"></div><div class="chart" id="mxFleetPlayers"></div><div class="chart" id="mxFleetReached"></div><div class="chart" id="mxOutcomes"></div></div></section>
       <section><h2>Team balance</h2><div id="mxBalance"></div>
         <div class="muted" style="margin-top:6px">A match counts for a team when that team has a winning result. Modes without two sides (Bootcamp, Onslaught) show only team 0.</div></section>
       <section><h2>Retention</h2><div class="grid" id="mxRetention"></div>
