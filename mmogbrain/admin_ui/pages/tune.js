@@ -1,4 +1,5 @@
-// Balancing: the game's tune tables (weapons, projectiles, officers), a draft
+// Balancing: the game's tune tables (weapons, projectiles, officers, abilities,
+// ship feats, game modifiers, battle-ready rules), a draft
 // kept apart from the live version, publish / discard / restore, and what the
 // battle servers apply. Values keep their type: a number stays a number.
 (() => {
@@ -24,9 +25,21 @@
     $('tnBattleToggle').className = 'btn ' + (d.battle_servers ? '' : 'primary');
     if (!tablesBuilt) {
       const sel = $('tnTable'); sel.replaceChildren();
-      d.tables.filter((t) => t.editable).forEach((t) => sel.append(el('option', { value: t.name }, `${t.name} (${fmt(t.rows)} rows)`)));
+      // Grouped (Weapons, Officers, Abilities, Ship feats, Game rules): the
+      // ability and ship-feat slots are one table each, ~100 in all.
+      const groups = new Map();
+      d.tables.filter((t) => t.editable).forEach((t) => {
+        const g = t.group || 'Tables';
+        if (!groups.has(g)) groups.set(g, el('optgroup', { label: g }));
+        groups.get(g).append(el('option', { value: t.name }, `${t.label || t.name} (${fmt(t.rows)} rows)`));
+      });
+      groups.forEach((og) => sel.append(og));
       tablesBuilt = true; tbl = sel.value;
     }
+    const slotLabel = { WeaponsTune: 'Weapons', ProjectilesTune: 'Projectiles', OfficersTune: 'Officers', GameModifiersTune: 'Game modifiers',
+      BattleReadyTune: 'Battle ready', AbilitiesTune: 'Abilities', FeatsTune: 'Ship feats' };
+    $('tnSlots').replaceChildren(...(d.apply_slot_names || []).map((n) => el('label', { class: 'check' },
+      el('input', { type: 'checkbox', 'data-slot': n, checked: (d.apply_slots || []).includes(n) }), ' ' + (slotLabel[n] || n))));
     $('tnPublish').disabled = !d.pending; $('tnDiscard').disabled = !d.pending;
     $('tnDraftHead').textContent = 'Draft' + (d.pending ? ` (${d.pending} not live yet)` : '');
     renderDraft(d); renderVersions(d);
@@ -180,10 +193,15 @@
       #page-tune #tnPreview { margin-top: 12px; }
     </style>
     <div class="grid" id="tnCards"></div>
-    <p class="muted">Changes the game's own weapon, projectile and officer tables. Edits go into a draft first; nothing reaches players until it is published. Accounts set to Apply (player page, Tune channel test) receive the live version at their next login.</p>
+    <p class="muted">Changes the game's own tune tables: weapons, projectiles, officers (modules), every ability table, every ship's feats (built-in traits), game modifiers and battle-ready rules. Edits go into a draft first; nothing reaches players until it is published. Accounts set to Apply (player page, Tune channel test) receive the live version at their next login.</p>
     <section><h2>Battle servers</h2>
       <div class="row"><button class="btn" id="tnBattleToggle"></button><span class="muted">Battle servers apply the live version from the next match on, for every player.</span></div>
       <div id="tnHosts"></div>
+    </section>
+    <section><h2>Apply mode sends</h2>
+      <div class="muted">Which tables the game of an account in tune test mode "Apply" receives, from its next login. A table left out is empty in that game (the state before 2026-12-13). Battle servers are not affected. Used to find which table stops an Apply account from finishing loading a match.</div>
+      <div class="row" id="tnSlots"></div>
+      <div class="row"><button class="btn" id="tnSlotsSave">Save</button></div>
     </section>
     <p id="tnMsg" class="muted"></p>
     <section id="tnPaneTables"><h2>Tables</h2>
@@ -214,6 +232,10 @@
       $('tnFieldFilter').oninput = renderFields; $('tnOnlyChanged').onchange = renderFields;
       $('tnSaveRow').onclick = saveRow; $('tnCsv').onclick = exportCSV;
       $('tnPublish').onclick = publish;
+      $('tnSlotsSave').onclick = () => {
+        const slots = [...document.querySelectorAll('#tnSlots input[data-slot]')].filter((i) => i.checked).map((i) => i.dataset.slot);
+        call('/apply-slots', { slots }, `Apply accounts receive ${slots.length} table group${slots.length === 1 ? '' : 's'} from their next login.`);
+      };
       $('tnDiscard').onclick = () => { if (confirm('Throw the draft away and go back to the live version?')) call('/discard', {}, 'Draft discarded.'); };
       $('tnDefaults').onclick = () => restore(0, "the game's own values");
       $('tnBattleToggle').onclick = () => {

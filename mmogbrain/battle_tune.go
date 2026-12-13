@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -31,14 +30,6 @@ import (
 // with the host's own table names (DN_Weapons_OTS_DT, ...). A version of
 // "none" (nothing published, or battle servers switched off on the
 // dashboard) means: keep the game's values.
-
-// tuneHostTables maps an editor table to the data table the battle server
-// exports to JSON.
-var tuneHostTables = map[string]string{
-	"WeaponsTune":     "DN_Weapons_OTS_DT",
-	"ProjectilesTune": "DN_Projectile_OTS_DT",
-	"OfficersTune":    "DN_Officers_OTS_DT",
-}
 
 // tuneBattleServers: whether battle servers apply the live version (on by
 // default; server_flags tune_battle_servers = "0" turns it off).
@@ -73,7 +64,7 @@ func battleTuneText() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "version\t1.0.%d\n", id)
 	for _, c := range changes {
-		table, ok := tuneHostTables[c.Table]
+		table, ok := tuneHostTable(c.Table)
 		if !ok {
 			continue
 		}
@@ -135,12 +126,22 @@ func adminAPITuneBattleServers(w http.ResponseWriter, r *http.Request) {
 	adminAPITune(w, r)
 }
 
-// tuneHostTableNames lists the tables the battle servers apply (for the page).
+// tuneHostTableNames lists the tables the battle servers apply (for the page):
+// the single ones by name, the ability and ship-feat tables counted.
 func tuneHostTableNames() []string {
 	out := []string{}
-	for t := range tuneHostTables {
-		out = append(out, t)
+	count := map[string]int{}
+	for _, d := range tuneTableDefs() {
+		if strings.Contains(d.name, ".") {
+			count[d.group]++
+			continue
+		}
+		out = append(out, d.host)
 	}
-	sort.Strings(out)
+	for _, g := range []string{"Abilities", "Ship feats"} {
+		if count[g] > 0 {
+			out = append(out, fmt.Sprintf("%d %s tables", count[g], strings.ToLower(g)))
+		}
+	}
 	return out
 }

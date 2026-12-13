@@ -21,34 +21,90 @@ import (
 // fields of the game's own tune tables, keep them as a draft, publish the
 // draft as a numbered tune version, restore an earlier version.
 //
-// Only the tables whose shape the client is known to read are editable
-// (tune_reply.go): WeaponsTune, ProjectilesTune and OfficersTune, which are
-// the client's own cooked tables. A value must have the type of the game's
-// value for that field.
+// Editable: every table the client's tune manager loads (tuneTableDefs), as
+// its backup load reads them -- weapons, projectiles, officers; since
+// 2026-12-13 also game modifiers, battle-ready rules and each ability and
+// ship-feat table. A value must have the type of the game's value for that
+// field.
 //
 // A published version goes into the tune reply ("1.0.<n>"), which reaches
 // only accounts in tune test mode "apply" (or everyone with DN_TUNE_SEND=1).
 // Battle servers apply the live version too (battle_tune.go, from the next
 // match on), unless switched off on the dashboard.
 
-var tuneEditableTables = []string{"WeaponsTune", "ProjectilesTune", "OfficersTune"}
+// tuneTableDef is one editable table: its editor name, the data table a
+// battle server exports it as (the mod patches that table's JSON), and how
+// the dashboard groups and labels it.
+type tuneTableDef struct {
+	name, host, group, label string
+	rows                     string // the game's rows (JSON array)
+}
 
-func tuneEditableTable(name string) bool {
-	for _, t := range tuneEditableTables {
-		if t == name {
-			return true
+// The two tune slots the client fills from a folder: AbilitiesTune (every
+// table in Abilities/, by asset name) and FeatsTune (ShipFeats/, by name
+// without "_OTS_DT"); dreadgameconfig.otsTableSetJSON. Their tables are
+// edited one by one as "<slot>.<table>".
+const (
+	tuneSetAbilities = "AbilitiesTune"
+	tuneSetFeats     = "FeatsTune"
+)
+
+var tuneTableDefs = sync.OnceValue(func() []tuneTableDef {
+	defs := []tuneTableDef{
+		{"WeaponsTune", "DN_Weapons_OTS_DT", "Weapons", "Weapons", dreadconfig.WeaponsTuneJSON()},
+		{"ProjectilesTune", "DN_Projectile_OTS_DT", "Weapons", "Projectiles", dreadconfig.ProjectilesTuneJSON()},
+		{"OfficersTune", "DN_Officers_OTS_DT", "Officers", "Officers (modules)", dreadconfig.OfficersTuneJSON()},
+		{"GameModifiersTune", "DN_GameModifiers_DT", "Game rules", "Game modifiers", dreadconfig.GameModifiersTuneJSON()},
+		{"BattleReadyTune", "DN_BattleReadyUpdate_DT", "Game rules", "Battle ready", dreadconfig.BattleReadyTuneJSON()},
+	}
+	for _, set := range []struct {
+		slot, group, js string
+		host            func(string) string
+	}{
+		{tuneSetAbilities, "Abilities", dreadconfig.AbilitiesTuneJSON(), func(t string) string { return t }},
+		{tuneSetFeats, "Ship feats", dreadconfig.FeatsTuneJSON(), func(t string) string { return t + "_OTS_DT" }},
+	} {
+		var tables map[string]json.RawMessage
+		_ = json.Unmarshal([]byte(set.js), &tables)
+		names := make([]string, 0, len(tables))
+		for k := range tables {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		for _, k := range names {
+			// Abilities/DN_Projectile_OTS_DT is 41 rows of the projectile
+			// table under the same name; a battle server patches both
+			// copies by that name, so its rows are edited as Projectiles.
+			if set.slot == tuneSetAbilities && k == "DN_Projectile_OTS_DT" {
+				continue
+			}
+			defs = append(defs, tuneTableDef{set.slot + "." + k, set.host(k), set.group, k, string(tables[k])})
 		}
 	}
-	return false
+	return defs
+})
+
+func tuneEditableTable(name string) bool {
+	_, ok := tuneOriginal()[name]
+	return ok
+}
+
+// tuneHostTable is the data table a battle server patches for an editor table.
+func tuneHostTable(name string) (string, bool) {
+	for _, d := range tuneTableDefs() {
+		if d.name == name {
+			return d.host, true
+		}
+	}
+	return "", false
 }
 
 // tuneOriginalRows is a table as the game ships it: row name -> field -> value
 // (json.Number, bool, string, or nested).
 var tuneOriginal = sync.OnceValue(func() map[string]map[string]map[string]any {
-	src := map[string]string{
-		"WeaponsTune":     dreadconfig.WeaponsTuneJSON(),
-		"ProjectilesTune": dreadconfig.ProjectilesTuneJSON(),
-		"OfficersTune":    dreadconfig.OfficersTuneJSON(),
+	src := map[string]string{}
+	for _, d := range tuneTableDefs() {
+		src[d.name] = d.rows
 	}
 	out := map[string]map[string]map[string]any{}
 	for table, js := range src {
@@ -106,8 +162,14 @@ func loadTuneEditor() {
 
 func setLiveTuneVersion(id int64, published map[string]tuneChange) {
 	tables := map[string]string{}
-	for _, t := range tuneEditableTables {
-		tables[t] = tunedTableJSON(t, published)
+	changed := map[string]bool{}
+	for _, c := range published {
+		changed[c.Table] = true
+	}
+	for t := range changed {
+		if tuneEditableTable(t) {
+			tables[t] = tunedTableJSON(t, published)
+		}
 	}
 	tuneEditor.mu.Lock()
 	tuneEditor.versionID, tuneEditor.published, tuneEditor.tables = id, published, tables
@@ -160,6 +222,74 @@ func liveTuneTableJSON(name, original string) string {
 	return original
 }
 
+// liveTuneSetJSON is what the reply sends for AbilitiesTune or FeatsTune (a
+// JSON object of tables): each table with live changes replaced by its tuned
+// rows, the rest as the game has them. The abilities' copy of
+// DN_Projectile_OTS_DT gets the ProjectilesTune changes, as a battle server
+// does.
+func liveTuneSetJSON(slot, original string) string {
+	loadTuneEditor()
+	tuneEditor.mu.RLock()
+	defer tuneEditor.mu.RUnlock()
+	if tuneEditor.versionID == 0 || len(tuneEditor.published) == 0 {
+		return original
+	}
+	var tables map[string]json.RawMessage
+	if json.Unmarshal([]byte(original), &tables) != nil {
+		return original
+	}
+	replaced := false
+	for k := range tables {
+		if js, ok := tuneEditor.tables[slot+"."+k]; ok {
+			tables[k], replaced = json.RawMessage(js), true
+		}
+	}
+	if slot == tuneSetAbilities {
+		if raw, ok := tables["DN_Projectile_OTS_DT"]; ok {
+			if js := tuneTableWithChanges(string(raw), "ProjectilesTune", tuneEditor.published); js != "" {
+				tables["DN_Projectile_OTS_DT"], replaced = json.RawMessage(js), true
+			}
+		}
+	}
+	if !replaced {
+		return original
+	}
+	b, err := json.Marshal(tables)
+	if err != nil {
+		return original
+	}
+	return string(b)
+}
+
+// tuneTableWithChanges applies an editor table's changes to rows of the same
+// names in another copy of that table; "" if none of them is there.
+func tuneTableWithChanges(rowsJSON, table string, changes map[string]tuneChange) string {
+	dec := json.NewDecoder(strings.NewReader(rowsJSON))
+	dec.UseNumber()
+	var rows []map[string]any
+	if dec.Decode(&rows) != nil {
+		return ""
+	}
+	n := 0
+	for _, row := range rows {
+		name, _ := row["Name"].(string)
+		for _, c := range changes {
+			if c.Table == table && c.Row == name {
+				row[c.Field] = c.Value
+				n++
+			}
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	b, err := json.Marshal(rows)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
 // liveTuneVersion is the version the reply carries in apply mode.
 func liveTuneVersion() string {
 	loadTuneEditor()
@@ -202,7 +332,7 @@ func tuneValueKind(v any) string {
 // checkTuneChange validates one change against the game's row.
 func checkTuneChange(c tuneChange) string {
 	if !tuneEditableTable(c.Table) {
-		return c.Table + " cannot be edited (only " + strings.Join(tuneEditableTables, ", ") + ")"
+		return c.Table + " is not an editable table"
 	}
 	row, ok := tuneOriginal()[c.Table][c.Row]
 	if !ok {
@@ -293,6 +423,7 @@ func registerAdminTuneEditor(api *mux.Router) {
 	api.HandleFunc("/tune/discard", adminAPITuneDiscard).Methods(http.MethodPost)
 	api.HandleFunc("/tune/restore", adminAPITuneRestore).Methods(http.MethodPost)
 	api.HandleFunc("/tune/battle", adminAPITuneBattleServers).Methods(http.MethodPost)
+	api.HandleFunc("/tune/apply-slots", adminAPITuneApplySlots).Methods(http.MethodPost)
 	api.HandleFunc("/tune/battle", adminAPITuneBattleStatus).Methods(http.MethodGet)
 	api.HandleFunc("/tune/versions/{id}", adminAPITuneVersion).Methods(http.MethodGet)
 }
@@ -362,9 +493,9 @@ func adminTuneJSON(database *sql.DB) (map[string]any, error) {
 		_ = rows.Close()
 	}
 	tables := []map[string]any{}
-	for _, t := range []string{"WeaponsTune", "ProjectilesTune", "OfficersTune", "AbilitiesTune", "FeatsTune", "GameModifiersTune", "BattleReadyTune", "HavocTune"} {
-		n := len(tuneOriginal()[t])
-		tables = append(tables, map[string]any{"name": t, "rows": n, "editable": tuneEditableTable(t)})
+	for _, d := range tuneTableDefs() {
+		tables = append(tables, map[string]any{"name": d.name, "rows": len(tuneOriginal()[d.name]), "editable": true,
+			"group": d.group, "label": d.label})
 	}
 	loadTuneTestAccounts()
 	tuneTestAccounts.mu.RLock()
@@ -383,7 +514,8 @@ func adminTuneJSON(database *sql.DB) (map[string]any, error) {
 	}
 	return map[string]any{"live": live, "live_id": versionID, "pending": pending, "diff": diff, "versions": versions,
 		"tables": tables, "test_accounts": accounts, "everyone": tuneSendToEveryone(),
-		"battle_servers": tuneOnBattleServers(), "battle_server_tables": tuneHostTableNames()}, nil
+		"battle_servers": tuneOnBattleServers(), "battle_server_tables": tuneHostTableNames(),
+		"apply_slots": tuneApplySlotsSent(), "apply_slot_names": tuneApplySlotNames}, nil
 }
 
 func tuneSendToEveryone() bool { return strings.TrimSpace(getenv("DN_TUNE_SEND", "")) == "1" }

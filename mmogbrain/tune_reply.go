@@ -121,7 +121,7 @@ func buildMmogTuneReplyFor(pid string) []byte {
 	}
 	doc := buildMmogTuneDocumentVersion(version)
 	logrus.WithFields(logrus.Fields{"player": normalizedPlayerStatePID(pid), "mode": mode, "version": version,
-		"bytes": len(doc)}).Warn("tune: sending YA_TuneReturn (test); the client should log \"setting tune values (version: " + version + ")\"")
+		"bytes": len(doc), "slots": strings.Join(tuneApplySlotsSent(), ",")}).Warn("tune: sending YA_TuneReturn (test); the client should log \"setting tune values (version: " + version + ")\"")
 	var b []byte
 	b = protocol.AppendStringField(b, "RT", "YA_TuneReturn")
 	return protocol.AppendBytesField(b, "packed", compressMmogDocument(doc))

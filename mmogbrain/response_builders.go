@@ -6157,10 +6157,10 @@ func tuneTablesInPriorityOrder() []tuneTable {
 		// one child per table (dreadgameconfig.otsTableSetJSON). Set() puts
 		// whatever it finds in EVERY slot, a missing table included, so a
 		// table we cannot send in full would wipe the client's own.
-		{"GameModifiersTune", dreadconfig.GameModifiersTuneJSON()},
-		{"BattleReadyTune", dreadconfig.BattleReadyTuneJSON()},
-		{"AbilitiesTune", dreadconfig.AbilitiesTuneJSON()},
-		{"FeatsTune", dreadconfig.FeatsTuneJSON()},
+		{"GameModifiersTune", liveTuneTableJSON("GameModifiersTune", dreadconfig.GameModifiersTuneJSON())},
+		{"BattleReadyTune", liveTuneTableJSON("BattleReadyTune", dreadconfig.BattleReadyTuneJSON())},
+		{"AbilitiesTune", liveTuneSetJSON(tuneSetAbilities, dreadconfig.AbilitiesTuneJSON())},
+		{"FeatsTune", liveTuneSetJSON(tuneSetFeats, dreadconfig.FeatsTuneJSON())},
 		// HavocTune is not sent: the backup load never fills it, so the
 		// client's own slot is the empty node a missing field gives too.
 	}
@@ -6339,6 +6339,11 @@ func buildMmogTuneDocumentVersion(version string) []byte {
 	// "Name", not one string of JSON text -- the client's rebuild walks the
 	// table node's children (tune_reply.go). A string has none.
 	for _, table := range tuneTablesInPriorityOrder() {
+		// Slots switched off on the Balancing page are left out
+		// (tune_apply_slots.go).
+		if !tuneApplySlotSent(table.name) {
+			continue
+		}
 		b, stack = appendTuneTable(b, stack, table.name, table.json)
 	}
 

@@ -11679,7 +11679,7 @@ static tGetTableAsJSON g_origGetTableAsJSON = nullptr;
 // up to tuneMaxTextLen (2000) characters; TUNE_MAX_VALUE leaves room.
 #define TUNE_MAX_VALUE 4096
 struct TuneChange {
-  char table[40], row[96], field[64];
+  char table[48], row[96], field[64]; // longest table: DN_Feats_Havoc_Boosts_Dreadnought_OTS_DT (40)
   char *value;
   char kind; // n, b, s
   bool applied;
@@ -11732,7 +11732,7 @@ static void TuneFetchOnce() {
       strncpy_s(g_tuneVersion, sizeof g_tuneVersion, f[1], _TRUNCATE);
       continue;
     }
-    if (nf != 5 || g_tuneCount >= TUNE_MAX_CHANGES || strlen(f[0]) >= 40 || strlen(f[1]) >= 96 ||
+    if (nf != 5 || g_tuneCount >= TUNE_MAX_CHANGES || strlen(f[0]) >= 48 || strlen(f[1]) >= 96 ||
         strlen(f[2]) >= 64 || strlen(f[4]) >= TUNE_MAX_VALUE || (f[3][0] != 'n' && f[3][0] != 'b' && f[3][0] != 's'))
       continue;
     char *value = _strdup(f[4]);
@@ -11996,13 +11996,21 @@ static void *__fastcall HookGetTableAsJSON(void *table, void *out, uint8_t flags
     if (!table || !out || !IsReadable(table, sizeof(UObjectMin)))
       return ret;
     const char *name = NameText(((UObjectMin *)table)->Name);
-    if (!name || (strcmp(name, "DN_Weapons_OTS_DT") != 0 && strcmp(name, "DN_Projectile_OTS_DT") != 0 &&
-                  strcmp(name, "DN_Officers_OTS_DT") != 0))
+    // Every game table the tune manager loads is a DN_* data table
+    // (LoadBackupDataTablesFromAssets 0x3C83D0): weapons, projectiles,
+    // officers, battle-ready rules, game modifiers, and every table in
+    // Abilities/ and ShipFeats/. Since 2026-12-13 the dashboard edits all of
+    // them, so any table a published change names is patched (it was the
+    // first three only).
+    if (!name || strncmp(name, "DN_", 3) != 0)
       return ret;
     if (strcmp(name, "DN_Weapons_OTS_DT") == 0)
       AddCommandShipGunRows((uint8_t *)out);
     TuneFetchOnce();
-    if (g_tuneCount > 0) {
+    bool named = false;
+    for (int i = 0; i < g_tuneCount && !named; ++i)
+      named = strcmp(g_tune[i].table, name) == 0;
+    if (named) {
       // Two cooked tables are called DN_Projectile_OTS_DT (Projectiles/ and
       // Abilities/); the log names the package so a "not found" is readable.
       UObjectMin *outer = ((UObjectMin *)table)->Outer;

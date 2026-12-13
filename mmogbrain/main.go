@@ -74,6 +74,7 @@ func main() {
 	loadTechTreeCosts()                                    // dashboard tech tree costs (techtree_costs.go)
 	loadTuneEditor()                                       // dashboard balancing versions (tune_editor.go)
 	loadTuneTestAccounts()                                 // tune test accounts (tune_reply.go)
+	loadTuneApplySlots()                                   // which slots the apply reply carries (tune_apply_slots.go)
 	loadPlayerClocks()                                     // launcher-reported clocks (player_clock.go)
 	if n := refundFreeCosmeticPurchases(database); n > 0 { // vanity_ownership.go
 		log.WithField("purchases", n).Info("cosmetics: refunded purchases of free cosmetics")
