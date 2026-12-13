@@ -127,9 +127,40 @@ var (
 // ShipBlueprintAppearance is a base (precast) loadout's own appearance, as
 // its blueprint names it.
 func ShipBlueprintAppearance(loadoutID int32) (HeroAppearance, bool) {
-	precastAppearanceOnce.Do(func() { precastAppearances = loadBlueprintAppearances("PrecastLoadouts_cooked.jsonl") })
+	precastAppearanceOnce.Do(func() {
+		precastAppearances = loadBlueprintAppearances("PrecastLoadouts_cooked.jsonl")
+		for id, a := range missingBlueprintAppearances {
+			if _, ok := precastAppearances[id]; !ok {
+				precastAppearances[id] = a
+			}
+		}
+	})
 	a, ok := precastAppearances[loadoutID]
 	return a, ok
+}
+
+// missingBlueprintAppearances is the look of a base ship whose precast
+// blueprint this client no longer has.
+//
+// Brutus (33489299, Oberon tier V destroyer) is the only one: no
+// VH_AssaultLight_T5 precast blueprint is cooked, so it fell back to the
+// hull line's default parts -- Vindicta's, tier IV -- and its own parts were
+// owned by nobody, so an owner could not put them on (player report
+// 2026-12-12: "its default appearance is the previous Tier IV parts ...
+// trying to switch to all four Brutus parts refuses to take effect").
+//
+// Its parts, from the game's own data: the client names the four parts in
+// Heroships/Assault/Light/Minotaurus/ "Brutus" (Forecastle, Bridge, Hull,
+// Stern; VanityTexts, ids 352256227-352256230), and the game's "Modified
+// Brutus" (LoadoutDevelopmentTable, Default__VH_HVC_OFF_AssaultL_Loadout_T5)
+// wears exactly them: "335872227#335872229#335872228#335872230" -- their
+// Assault Light forms, forecastle, hull, bridge, stern. Its finish is NOT
+// taken: that one is the Halloween 2020 paint and decal (VAN_PN_Halloween20,
+// VAN_DCL_Halloween20), an event variant; the finish stays the line's
+// default, like every blueprint that names none. (No hero wears these parts:
+// both Minotaurus hero blueprints wear the Daggertooth set.)
+var missingBlueprintAppearances = map[int32]HeroAppearance{
+	33489299: {MeshParts: []int32{352256227, 352256229, 352256228, 352256230}},
 }
 
 // HeroShipAppearance is a hero loadout's own appearance.
