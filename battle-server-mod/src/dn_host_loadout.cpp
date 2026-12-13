@@ -1566,6 +1566,38 @@ static SRWLOCK g_killLogLock = SRWLOCK_INIT;
 
 static bool SwitchOn(const char *envName, const char *markerFile);
 
+// Diagnostic (2026-12-13): the HUD names a ship by 0x57B5C0 -- if the pawn
+// has an object at +0x658, its ship class through 0x4E2DC0 ("COMMAND SHIP",
+// "ASSAULT SHIP", "FIGHTER JET" for YSC_AI_CREEP_LARGE/MEDIUM/SMALL), else
+// the pawn's object name, which players see as "VH_ONS_AITargetH_Paw"
+// (report 2026-12-11). This logs what +0x658 holds on our Onslaught ships
+// and, for comparison, on a player's or bot's ship, with the controller and
+// its PlayerState, to decide how the ships can get their names.
+#define OFF_PAWN_HUD_PRI 0x658
+static const char *ObjClassName(void *obj) {
+  if (!obj || !IsReadable(obj, sizeof(UObjectMin)))
+    return "-";
+  UObjectMin *c = (UObjectMin *)((UObjectMin *)obj)->Class;
+  if (!c || !IsReadable(c, sizeof(UObjectMin)))
+    return "?";
+  const char *n = NameText(c->Name);
+  return n ? n : "?";
+}
+static void LogHudNameState(const char *what, uint8_t *pawn) {
+  __try {
+    if (!pawn || !IsReadable(pawn + OFF_PAWN_HUD_PRI, 8) || !IsReadable(pawn + 0x940, 1))
+      return;
+    void *hud = *(void **)(pawn + OFF_PAWN_HUD_PRI);
+    uint8_t *ctrl = IsReadable(pawn + 0x3F8, 8) ? *(uint8_t **)(pawn + 0x3F8) : nullptr; // APawn::Controller
+    void *cps = (ctrl && IsReadable(ctrl + 0x3E0, 8)) ? *(void **)(ctrl + 0x3E0) : nullptr; // controller PlayerState
+    Logf("hud name diag: %s pawn %p (%s) class %u, +0x658 %p (%s), controller %p (%s) player state %p (%s)%s", what,
+         pawn, ObjClassName(pawn), pawn[0x940], hud, ObjClassName(hud), ctrl, ObjClassName(ctrl), cps,
+         ObjClassName(cps), hud && hud == cps ? " = +0x658" : "");
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("hud name diag: %s pawn %p -- exception", what, pawn);
+  }
+}
+
 static void RecordKill(void *killerCtrl, uint8_t victimClass) {
   uint8_t *kc = (uint8_t *)killerCtrl;
   if (!kc || !IsReadable(kc + OFF_PC_PLAYER_STATE, 8) || !IsReadable(kc + OFF_CONTROLLER_PAWN, 8))
@@ -1573,6 +1605,9 @@ static void RecordKill(void *killerCtrl, uint8_t victimClass) {
   void *pri = *(void **)(kc + OFF_PC_PLAYER_STATE);
   uint8_t *kp = *(uint8_t **)(kc + OFF_CONTROLLER_PAWN);
   uint8_t killerClass = (kp && IsReadable(kp + OFF_PAWN_SHIP_CLASS, 1)) ? kp[OFF_PAWN_SHIP_CLASS] : 0;
+  static LONG s_hudDiagKillers = 0;
+  if (kp && InterlockedIncrement(&s_hudDiagKillers) <= 2)
+    LogHudNameState("killer", kp);
   if (!pri)
     return;
   AcquireSRWLockExclusive(&g_killLogLock);
@@ -2097,6 +2132,17 @@ static void CountOnslaughtCreeps(uint8_t *gm, uint8_t *gs, int alive[2][3]) {
         int team = ((uint8_t *)o)[OFF_SHIP_TEAM];
         if (team == 1 || team == 2) {
           alive[team - 1][csize[c]]++;
+          {
+            static void *s_hudDiagSeen[16];
+            static int s_hudDiagN = 0;
+            bool seen = false;
+            for (int k = 0; k < s_hudDiagN; ++k)
+              seen = seen || s_hudDiagSeen[k] == o;
+            if (!seen && s_hudDiagN < 16) {
+              s_hudDiagSeen[s_hudDiagN++] = o;
+              LogHudNameState(csize[c] == 2 ? "command ship" : csize[c] == 1 ? "assault ship" : "fighter", (uint8_t *)o);
+            }
+          }
           ReportFarAway((uint8_t *)o, "onslaught ship");
           if (csize[c] >= 1 && gs && gs[OFF_GS_MATCH_RUNNING] && !gs[OFF_GS_MATCH_OVER]) {
             uint8_t *ctrl = *(uint8_t **)((uint8_t *)o + 0x3F8); // APawn::Controller
