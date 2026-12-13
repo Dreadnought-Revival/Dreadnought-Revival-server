@@ -339,6 +339,14 @@ func buildMmogEnterMatchmakingPayload(requestName string, playerPID string, payl
 	if matchmaker.IsWildcardGameMode(gameMode) {
 		gameMode = matchmaker.DefaultGameMode
 	}
+	// Several modes ticked: "GameTypes" = "Onslaught TDM" (multi_mode_queue.go).
+	if isMultiModeRequest(gameMode) {
+		if m, listed := multiModeQueueChoice(currentMmogPlayerStateDB(), gameMode); m != "" {
+			logrus.WithFields(logrus.Fields{"pid": pid, "requested": listed, "queue": m}).
+				Info("matchmaking: several modes requested, queued for one")
+			gameMode = m
+		}
+	}
 	if !matchmaker.ValidGameMode(gameMode) {
 		return buildMmogMatchmakingErrorPayload(requestName, 2, "invalid_gametype", "unsupported game mode")
 	}
