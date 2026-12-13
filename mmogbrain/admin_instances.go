@@ -38,6 +38,8 @@ type adminInstance struct {
 	// Filled in by adminAPIInstances (not by the overview, which only counts):
 	MatchRef string `json:"match_ref,omitempty"` // matches.id of the match it hosts
 	Log      string `json:"log,omitempty"`       // its battle log's file name
+	// Who came with the match and who joined later (admin_match_roster.go).
+	Roster []adminRosterEntry `json:"roster,omitempty"`
 }
 
 func controlPlaneInstances() ([]adminInstance, error) {
@@ -99,6 +101,7 @@ func addMatchSlotPlayers(list []adminInstance) {
 			}
 		}
 		_ = rows.Close()
+		list[i].Roster = adminMatchRoster(database, list[i].MatchRef)
 		seen := map[string]bool{}
 		for _, pid := range list[i].Players {
 			seen[pid] = true

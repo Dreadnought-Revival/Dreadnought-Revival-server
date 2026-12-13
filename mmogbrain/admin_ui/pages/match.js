@@ -58,6 +58,16 @@
       host.append(el('section', {}, el('h2', {}, 'Slots'), table(['Player', 'Team', 'Joined'], d.slots.map((x) => [playerLink(x.pid, x.name), x.team, when(x.joined)]), '')));
     } else host.append(el('div', { class: 'muted' }, 'No results and no slots: the host has not reported yet.'));
 
+    // Who started the battle server (came with the match) and who joined later,
+    // with their logins and last leave on the host (from its battle log).
+    const roster = d.roster || [];
+    $('mdRoster').replaceChildren(...(roster.length ? [el('h2', {}, 'Who started it, who joined later'),
+      table(['Player', 'Team', 'How', 'Assigned', 'Connected', 'Left', { label: 'Logins', num: true }], roster.map((r) => [
+        playerLink(r.pid, r.name), r.team || '—', r.late ? chip('joined later', 'warn') : chip('started it', 'good'),
+        when(r.assigned), r.connected ? when(r.connected) : el('span', { class: 'muted', title: 'No login of this player in the battle log' }, 'never'),
+        r.left ? when(r.left) : '—', r.logins ? fmt(r.logins) : '—']), ''),
+      el('div', { class: 'muted', style: 'margin-top:6px' }, '"Started it": put into the match before its battle server was ready (the queue group it was started for). "Joined later": added once the server was running. Connected / left / logins come from the battle log; more than one login is a reconnect.')] : []));
+
     const withStats = players.filter((p) => Object.keys(p.stats || {}).some((k) => k !== 'score'));
     $('mdStats').replaceChildren(...(withStats.length ? [el('h2', {}, 'Statistics'),
       table(['Player', { label: 'Reported figures', wrap: true }], withStats.map((p) => [playerLink(p.pid, p.name),
@@ -82,6 +92,7 @@
         <div class="grid" id="mdCards"></div>
         <section class="panel"><h2>Match</h2><div id="mdFacts"></div></section>
         <div id="mdTeams"></div>
+        <section id="mdRoster"></section>
         <section id="mdStats"></section>
         <section id="mdHavoc"></section>
         <section id="mdFair"></section>

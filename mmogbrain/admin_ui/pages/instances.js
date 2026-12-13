@@ -1,7 +1,7 @@
 // Battle servers: every host the control plane (dn-dedicated) is running,
 // with its mode, map, players, state, battle log and match, and the stop action.
 (() => {
-  const { $, el, api, card, chip, table, link, playerLink, ago, duration, parseTime, fmt, modeName, act, setBadge } = Admin;
+  const { $, el, api, card, chip, table, link, playerLink, ago, duration, parseTime, fmt, modeName, act, setBadge, when } = Admin;
 
   const stateChip = (i) => i.crashed ? chip('crashed: ' + i.crashed, 'bad') : i.ready ? chip('running', 'good') : chip(i.running ? 'starting' : 'stopped', 'warn');
 
@@ -22,18 +22,23 @@
       const players = (i.players || []).map((pid, k) => playerLink(pid, (i.player_names || [])[k]));
       const who = el('span', {}, ...players.flatMap((p, k) => (k ? [', ', p] : [p])));
       const t = parseTime(i.started_at);
+      // Who the server was started for, and who joined it later (match_members).
+      const roster = i.roster || [];
+      const names = (list) => list.length ? el('span', {}, ...list.flatMap((r, k) => [k ? ', ' : '', playerLink(r.pid, r.name),
+        r.late ? el('span', { class: 'muted' }, ' (' + when(r.assigned) + ')') : ''])) : '—';
+      const started = names(roster.filter((r) => !r.late)), later = names(roster.filter((r) => r.late));
       const stop = el('button', { class: 'btn danger small', type: 'button', onclick: async (ev) => {
         if (!confirm(`Stop the battle server on port ${i.port}?\nPlayers in it are sent back to the hangar.`)) return;
         ev.target.disabled = true;
         await act(() => api('/instances/' + encodeURIComponent(i.id), { method: 'DELETE' }), null, `Stopped the server on port ${i.port}.`);
         Admin.refresh();
       } }, 'Stop');
-      return [el('span', { class: 'mono' }, String(i.port)), modeName(i.game_mode), i.map || '—', players.length ? who : '—', stateChip(i),
+      return [el('span', { class: 'mono' }, String(i.port)), modeName(i.game_mode), i.map || '—', players.length ? who : '—', started, later, stateChip(i),
         isNaN(t) ? '—' : el('span', { title: i.started_at }, duration((Date.now() - t) / 1000)),
         i.match_ref ? link('Match', 'match', i.match_ref) : (i.match_id ? el('span', { class: 'muted', title: 'No match row carries this id' }, 'no match row') : '—'),
         i.log ? link('Log', 'logs', i.log) : '—', stop];
     });
-    $('inTable').replaceChildren(table(['Port', 'Mode', 'Map', { label: 'Players', wrap: true }, 'State', 'Up for', 'Match', 'Battle log', ''], rows,
+    $('inTable').replaceChildren(table(['Port', 'Mode', 'Map', { label: 'Players', wrap: true }, { label: 'Started by', wrap: true }, { label: 'Joined later', wrap: true }, 'State', 'Up for', 'Match', 'Battle log', ''], rows,
       d.error ? 'Nothing to show.' : 'No battle servers running.'));
   }
 

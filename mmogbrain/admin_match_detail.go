@@ -260,8 +260,12 @@ func adminAPIMatchDetail(w http.ResponseWriter, r *http.Request) {
 	if m.Port > 0 && m.Created != "" {
 		log = adminBattleLogFor(m.Port, m.Created, battle)
 	}
+	// Who started it and who joined later, with each one's logins and last
+	// leave on the battle server (admin_match_roster.go).
+	roster := adminMatchRoster(database, m.ID)
+	adminBattleLogPresence(log, roster)
 	writeAdminJSON(w, map[string]any{
-		"match": m, "instance_id": instance, "results": players, "slots": slots, "havoc": havoc, "log": log,
+		"match": m, "instance_id": instance, "results": players, "slots": slots, "havoc": havoc, "log": log, "roster": roster,
 		"flagged": flagged,
 		// player_ribbons keeps running totals per player, not per match, so a match's
 		// ribbons are not stored anywhere; the stats above are what is per match.
