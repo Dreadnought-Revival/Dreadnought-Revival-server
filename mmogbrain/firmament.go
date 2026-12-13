@@ -628,7 +628,7 @@ func (w peerWriter) Write(p []byte) (int, error) {
 }
 
 func writeFirmamentTypedMessage(conn firmamentWriter, id interface{}, msgType string, data map[string]interface{}) error {
-	response, _ := json.Marshal(map[string]interface{}{
+	response, _ := firmamentJSON(map[string]interface{}{
 		"id":   id,
 		"type": msgType,
 		"data": data,
@@ -678,7 +678,7 @@ func writeFirmamentResult(conn firmamentWriter, id interface{}, result map[strin
 			msg["type"] = msgType
 		}
 	}
-	response, _ := json.Marshal(msg)
+	response, _ := firmamentJSON(msg)
 	response = append(response, '\r', '\n')
 	_, err := conn.Write(response)
 	return err

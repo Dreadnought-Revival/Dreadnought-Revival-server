@@ -32,7 +32,6 @@ package main
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -247,7 +246,7 @@ func (p *socialPeer) close() {
 // send queues a message. It reports an error only when the peer is gone or so
 // far behind that dropping is the right answer; it never waits on the socket.
 func (p *socialPeer) send(payload any) error {
-	line, err := json.Marshal(payload)
+	line, err := firmamentJSON(payload) // no \u003c for <, firmament_json.go
 	if err != nil {
 		return err
 	}
