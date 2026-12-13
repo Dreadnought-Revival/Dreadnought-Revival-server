@@ -6144,13 +6144,17 @@ func tuneTablesInPriorityOrder() []tuneTable {
 		{"WeaponsTune", liveTuneTableJSON("WeaponsTune", dreadconfig.WeaponsTuneJSON())},
 		{"ProjectilesTune", liveTuneTableJSON("ProjectilesTune", dreadconfig.ProjectilesTuneJSON())},
 		{"OfficersTune", liveTuneTableJSON("OfficersTune", dreadconfig.OfficersTuneJSON())},
+		// The rest as the client's own backup load fills them (0x3C83D0,
+		// read 2026-12-11): the game's tables, AbilitiesTune and FeatsTune
+		// one child per table (dreadgameconfig.otsTableSetJSON). Set() puts
+		// whatever it finds in EVERY slot, a missing table included, so a
+		// table we cannot send in full would wipe the client's own.
 		{"GameModifiersTune", dreadconfig.GameModifiersTuneJSON()},
+		{"BattleReadyTune", dreadconfig.BattleReadyTuneJSON()},
 		{"AbilitiesTune", dreadconfig.AbilitiesTuneJSON()},
 		{"FeatsTune", dreadconfig.FeatsTuneJSON()},
-		// No source data for these two; they stay empty rather than absent so
-		// the field list the client walks does not change shape.
-		{"BattleReadyTune", `[]`},
-		{"HavocTune", `[]`},
+		// HavocTune is not sent: the backup load never fills it, so the
+		// client's own slot is the empty node a missing field gives too.
 	}
 
 	// Measure by COMPRESSING what has been accepted so far, because the budget
@@ -6187,9 +6191,31 @@ func buildMmogTuneDocumentVersion(version string) []byte {
 	var b []byte
 	var stack []int
 
-	// "result" is emitted first, leaving "Returning" last.
+	// "Returning" goes INSIDE "result", the root's only child. This is the
+	// fix for the empty version (2026-12-11), after four that were not:
 	//
-	// DISPROVED as a fix: this was tried on the theory that a container with a
+	// The task that inflates and parses the blob (0x142A4C430) parses it into
+	// a node at rsp+0x40 and hands the delegate -- YTuneManager::Set -- the
+	// node at [rsp+0x58], i.e. node+0x18 = the root's CHILDREN pointer, i.e.
+	// the root's FIRST CHILD, not the root:
+	//
+	//	0x142A4C649  call 0x142A3E450        ; parse -> node at rsp+0x40
+	//	0x142A4C64E  mov  rdx,[rsp+0x58]     ; node+0x18: children[0]
+	//	0x142A4C656  call 0x140335E00        ; copy to the delegate's argument
+	//
+	// Set() then looks "Returning" up in THAT node. Our root's first child was
+	// "result" (status "ok" only) and "Returning" its sibling, so Set found no
+	// Returning: version "", and every table slot filled with the lookup's
+	// static empty node -- the client then had no weapon and no projectile
+	// data at all (a test account's client log 2026-12-11: "setting tune values
+	// (version: )", 18,157 "Failed to spawn and initialize a projectile!").
+	// The tech tree blob works because its root has exactly one child.
+	//
+	// The three earlier fixes below (sibling order, MetaData last, the root
+	// terminator) were all real format rules, but none touched this.
+	//
+	// (Kept for the record) "result" was emitted first, leaving "Returning"
+	// last. DISPROVED as a fix: this was tried on the theory that a container with a
 	// container sibling after it has its parsed value tree corrupted (the rule
 	// CONTRIBUTING.md records for arrays), after the same theory had already
 	// failed one level down. It changed nothing -- the version stayed empty and
@@ -6215,7 +6241,6 @@ func buildMmogTuneDocumentVersion(version string) []byte {
 	// the offending sibling was a level up -- "result", right after "Returning".
 	b, stack = protocol.AppendObjectStart(b, stack, "result")
 	b = protocol.AppendStringField(b, fieldStatus, "ok")
-	b, stack = protocol.AppendObjectEnd(b, stack)
 
 	// "YA_TuneReturn", not "YA_Tune". The client SENDS YA_Tune and LISTENS for
 	// YA_TuneReturn; answering with the request name means no dispatcher branch
@@ -6337,7 +6362,8 @@ func buildMmogTuneDocumentVersion(version string) []byte {
 	b = protocol.AppendStringField(b, "Version", version)
 	b, stack = protocol.AppendObjectEnd(b, stack)
 
-	b, _ = protocol.AppendObjectEnd(b, stack)
+	b, stack = protocol.AppendObjectEnd(b, stack) // Returning
+	b, _ = protocol.AppendObjectEnd(b, stack)     // result
 
 	// TERMINATE THE ROOT. This document had no root terminator at all, and that
 	// is what kept the client from reading anything inside "Returning".

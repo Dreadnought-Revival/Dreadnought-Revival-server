@@ -1,11 +1,16 @@
 package dreadgameconfig
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"sort"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -33,6 +38,7 @@ var (
 	officersTuneJSON               string
 	featsTuneJSON                  string
 	gameModifiersTuneJSON          string
+	battleReadyTuneJSON            string
 	killScoringTuneJSON            string
 	waveScoringTuneJSON            string
 	defendScoringTuneJSON          string
@@ -70,15 +76,22 @@ func otsTableRowsJSON(fileName string) string {
 	var table struct {
 		Rows map[string]map[string]any `json:"rows"`
 	}
-	if err := json.Unmarshal(data, &table); err != nil {
+	// Numbers as written in the cooked table (json.Number), not float64: a
+	// decimal field whose value is whole ("1000.0", "1.0") must stay "1000.0".
+	// Through float64 it came back as "1000", and the balancing editor, which
+	// tells integer fields from decimal ones by the original value
+	// (mmogbrain tune_editor.go), refused 1.5 for a 1.0 damage multiplier --
+	// 2,164 weapon and 11,960 projectile values (2026-12-11). The client reads
+	// every tune value as text with its own int or double accessor, so
+	// "1000.0" and "1000" read the same there.
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&table); err != nil {
 		return `[]`
 	}
 	rows := make([]map[string]any, 0, len(table.Rows))
 	for _, name := range sortedMapKeys(table.Rows) {
-		row := make(map[string]any, len(table.Rows[name])+1)
-		for field, value := range table.Rows[name] {
-			row[field] = value
-		}
+		row := exportedTuneRow(table.Rows[name])
 		// "Name" is the key the client indexes rows by: its tune rebuild
 		// (0x3D2130) reads each row's "Name" into the lookup maps that
 		// LoadWeaponRow and the projectile/officer lookups search (verified in
@@ -93,13 +106,89 @@ func otsTableRowsJSON(fileName string) string {
 	return string(out)
 }
 
+// exportedTuneRow writes one row the way the game's own export writes it.
+// The client's backup load (YTuneManager::LoadBackupDataTablesFromAssets,
+// 0x3C83D0) fills every tune slot from UDataTable::GetTableAsJSON; a battle
+// server logged that JSON on 2026-12-11 (smoke host, mod hook on
+// GetTableAsJSON 0x18F69C0). Our extracted tables differ from it in two ways:
+//
+//   - enums carry their type: "EYContextActionType::YCAT_None" where the
+//     export has "YCAT_None" (m_contextActionType in every ability table,
+//     m_affectedTeam in DN_GameModifiers_DT);
+//   - fixed-size lists are flattened: "m_cooldownWin", "m_cooldownWin[1]", ...
+//     where the export has "m_cooldownWin": [0, -1, 0.1, 0]
+//     (DN_BattleReadyUpdate_DT).
+//
+// Everything else (numbers, bools, texts) is the same value.
+func exportedTuneRow(src map[string]any) map[string]any {
+	row := make(map[string]any, len(src)+1)
+	lists := map[string][]any{}
+	for field, value := range src {
+		if m := tuneListElement.FindStringSubmatch(field); m != nil {
+			i, _ := strconv.Atoi(m[2])
+			l := lists[m[1]]
+			for len(l) <= i {
+				l = append(l, nil)
+			}
+			l[i] = exportedTuneValue(value)
+			lists[m[1]] = l
+			continue
+		}
+		row[field] = exportedTuneValue(value)
+	}
+	for field, l := range lists {
+		// Element 0 is the plain field.
+		l[0] = row[field]
+		row[field] = l
+	}
+	return row
+}
+
+var (
+	tuneListElement = regexp.MustCompile(`^(.+)\[(\d+)\]$`)
+	tuneEnumValue   = regexp.MustCompile(`^E[A-Za-z0-9_]+::([A-Za-z0-9_]+)$`)
+)
+
+func exportedTuneValue(v any) any {
+	if s, ok := v.(string); ok {
+		if m := tuneEnumValue.FindStringSubmatch(s); m != nil {
+			return m[1]
+		}
+	}
+	return v
+}
+
+// otsTableSetJSON is a tune slot the client fills from a whole folder of
+// tables: one child per table, named after the table, each the table's rows
+// (LoadBackupDataTablesFromAssets 0x3C83D0, read 2026-12-11). AbilitiesTune
+// is every table in /Game/Generic/DataTables/Abilities/ under its asset name
+// ("DN_AbilityPulse_OTS_DT"); FeatsTune every table in .../ShipFeats/ under
+// its name with "_OTS_DT" removed ("DN_Feats_AssaultHeavy"). Up to then this
+// server sent both as one flat array of a few fields per row, which the client
+// would have put in place of its own abilities and feats.
+func otsTableSetJSON(dir string, key func(table string) string) string {
+	files, _ := filepath.Glob(filepath.Join(DataTablePath(dir), "*.json"))
+	sort.Strings(files)
+	set := map[string]json.RawMessage{}
+	for _, f := range files {
+		table := strings.TrimSuffix(filepath.Base(f), ".json")
+		set[key(table)] = json.RawMessage(otsTableRowsJSON(filepath.Join(dir, filepath.Base(f))))
+	}
+	out, err := json.Marshal(set)
+	if err != nil {
+		return `{}`
+	}
+	return string(out)
+}
+
 func buildTuneJSONCache() {
 	weaponsTuneJSON = otsTableRowsJSON("DN_Weapons_OTS_DT.json")
 	projectilesTuneJSON = buildProjectilesTuneJSON()
-	abilitiesTuneJSON = buildAbilitiesTuneJSON()
+	abilitiesTuneJSON = otsTableSetJSON("Abilities", func(t string) string { return t })
 	officersTuneJSON = otsTableRowsJSON("DN_Officers_OTS_DT.json")
-	featsTuneJSON = buildFeatsTuneJSON()
-	gameModifiersTuneJSON = buildGameModifiersTuneJSON()
+	featsTuneJSON = otsTableSetJSON("ShipFeats", func(t string) string { return strings.ReplaceAll(t, "_OTS_DT", "") })
+	gameModifiersTuneJSON = otsTableRowsJSON("Progression/GameModifiers/DN_GameModifiers_DT.json")
+	battleReadyTuneJSON = otsTableRowsJSON("DN_BattleReadyUpdate_DT.json")
 	killScoringTuneJSON = buildKillScoringTuneJSON()
 	waveScoringTuneJSON = buildWaveScoringTuneJSON()
 	defendScoringTuneJSON = buildDefendScoringTuneJSON()
@@ -141,6 +230,13 @@ func GameModifiersTuneJSON() string {
 	return gameModifiersTuneJSON
 }
 
+// BattleReadyTuneJSON is DN_BattleReadyUpdate_DT, which the client's backup
+// load puts in the BattleReadyTune slot.
+func BattleReadyTuneJSON() string {
+	ensureTuneJSONCache()
+	return battleReadyTuneJSON
+}
+
 func KillScoringTuneJSON() string {
 	ensureTuneJSONCache()
 	return killScoringTuneJSON
@@ -173,75 +269,6 @@ func MedalScoringTuneJSON() string {
 // data!" on every shot once a reply was accepted (2026-09-24).
 func buildProjectilesTuneJSON() string {
 	return otsTableRowsJSON("Projectiles/DN_Projectile_OTS_DT.json")
-}
-
-func buildAbilitiesTuneJSON() string {
-	abilities := AllAbilities()
-	if len(abilities) == 0 {
-		return `[]`
-	}
-	rows := make([]map[string]any, 0, len(abilities))
-	for _, id := range sortedMapKeys(abilities) {
-		a := abilities[id]
-		row := map[string]any{
-			"Name":          id,
-			"m_abilityName": a.AbilityName,
-			"m_coolDown":    a.CoolDown,
-			"m_activeTime":  a.ActiveTime,
-		}
-		rows = append(rows, row)
-	}
-	data, err := json.Marshal(rows)
-	if err != nil {
-		return `[]`
-	}
-	return string(data)
-}
-
-func buildFeatsTuneJSON() string {
-	feats := AllShipFeats()
-	if len(feats) == 0 {
-		return `[]`
-	}
-	rows := make([]map[string]any, 0, len(feats))
-	for _, name := range sortedMapKeys(feats) {
-		f := feats[name]
-		row := map[string]any{
-			"Name":       name,
-			"m_enabling": f.Enabling,
-			"m_triggers": f.Triggers,
-			"m_effects":  f.Effects,
-		}
-		rows = append(rows, row)
-	}
-	data, err := json.Marshal(rows)
-	if err != nil {
-		return `[]`
-	}
-	return string(data)
-}
-
-func buildGameModifiersTuneJSON() string {
-	modifiers := AllGameModifiers()
-	if len(modifiers) == 0 {
-		return `[]`
-	}
-	rows := make([]map[string]any, 0, len(modifiers))
-	for i, m := range modifiers {
-		row := map[string]any{
-			"Name":           fmt.Sprintf("GameModifier_%d", i),
-			"m_gameModeName": m.GameModeName,
-			"m_excludes":     m.Excludes,
-			"m_feats":        m.Feats,
-			"m_affectedTeam": m.AffectedTeam,
-		}
-		rows = append(rows, row)
-	}
-	data, err := json.Marshal(rows)
-	if err != nil {
-		return `[]`
-	}
-	return string(data)
 }
 
 func buildKillScoringTuneJSON() string {

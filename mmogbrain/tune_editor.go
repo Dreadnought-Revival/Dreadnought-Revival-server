@@ -176,6 +176,16 @@ func decodeTuneChanges(s string) []tuneChange {
 	return out
 }
 
+// tuneWholeNumberField reports whether a game value is an integer field: a
+// number written without a decimal point in the cooked table ("1000", not
+// "1000.0"). The page gets it as "whole", because a browser reads both as 1000.
+func tuneWholeNumberField(orig any) bool {
+	return tuneValueKind(orig) == "number" && !strings.ContainsAny(fmt.Sprint(orig), ".eE")
+}
+
+// tuneMaxTextLen is the longest text value the editor accepts.
+const tuneMaxTextLen = 2000
+
 // tuneValueKind is a value's type for validation: number, bool, string or other.
 func tuneValueKind(v any) string {
 	switch v.(type) {
@@ -216,11 +226,14 @@ func checkTuneChange(c tuneChange) string {
 		}
 		// A whole number in the game's table is read with the int accessor
 		// (0x238000), which would cut 1.5 to 1.
-		if !strings.ContainsAny(fmt.Sprint(orig), ".eE") && f != math.Trunc(f) {
+		if tuneWholeNumberField(orig) && f != math.Trunc(f) {
 			return c.Row + "." + c.Field + " is a whole number"
 		}
 	}
-	if kind == "string" && utf8.RuneCountInString(c.Value.(string)) > 200 {
+	// Officer effects are scripts as text, up to 1,314 characters in the game
+	// (SURVIVALINSTINCT.m_effects); the limit was 200, which locked four of
+	// them. The battle-server mod takes values up to tuneMaxTextLen too.
+	if kind == "string" && utf8.RuneCountInString(c.Value.(string)) > tuneMaxTextLen {
 		return c.Row + "." + c.Field + ": too long"
 	}
 	// The battle servers get the values as tab-separated lines and write
@@ -461,6 +474,7 @@ func adminAPITuneTable(w http.ResponseWriter, r *http.Request) {
 	type field struct {
 		Field     string `json:"field"`
 		Kind      string `json:"kind"`
+		Whole     bool   `json:"whole,omitempty"` // an integer field: no decimals
 		Original  any    `json:"original"`
 		Published any    `json:"published"`
 		Draft     any    `json:"draft"`
@@ -480,7 +494,7 @@ func adminAPITuneTable(w http.ResponseWriter, r *http.Request) {
 		sort.Strings(keys)
 		x := row{Name: n}
 		for _, k := range keys {
-			f := field{Field: k, Kind: tuneValueKind(orig[n][k]), Original: orig[n][k]}
+			f := field{Field: k, Kind: tuneValueKind(orig[n][k]), Whole: tuneWholeNumberField(orig[n][k]), Original: orig[n][k]}
 			if p, ok := published[tuneChangeKey(table, n, k)]; ok {
 				f.Published = p.Value
 			}

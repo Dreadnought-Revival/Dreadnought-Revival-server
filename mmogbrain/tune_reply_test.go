@@ -81,10 +81,16 @@ func tuneDocumentOf(t *testing.T, payload []byte) *mmogNode {
 	if end != len(doc) {
 		t.Fatalf("document decoded to %d of %d bytes", end, len(doc))
 	}
-	root := &mmogNode{children: nodes}
-	ret := root.child("Returning")
+	// Walk it as the client does: the inflate task hands Set() the root's
+	// FIRST CHILD (0x142A4C64E: mov rdx,[rsp+0x58] = node+0x18), and Set()
+	// looks "Returning" up in that. Looking it up at the root, as this helper
+	// did, passed while every client read an empty version (2026-12-11).
+	if len(nodes) == 0 {
+		t.Fatal("empty document")
+	}
+	ret := nodes[0].child("Returning")
 	if ret == nil {
-		t.Fatal("no Returning")
+		t.Fatalf("no Returning inside the root's first child %q (Set() looks nowhere else)", nodes[0].name)
 	}
 	return ret
 }
@@ -98,11 +104,54 @@ func TestTuneReplyIsWhatTheClientWalks(t *testing.T) {
 	if md := ret.child("MetaData"); md == nil || md.child("Version") == nil || md.child("Version").str != tuneApplyVersion {
 		t.Fatalf("MetaData.Version missing or not %s", tuneApplyVersion)
 	}
-	for _, table := range []string{"WeaponsTune", "BattleReadyTune", "ProjectilesTune", "AbilitiesTune",
-		"OfficersTune", "FeatsTune", "HavocTune", "GameModifiersTune"} {
+	// The shapes the client's own backup load (0x3C83D0) gives each slot:
+	// one table as an array of rows, or (abilities, feats) an object of
+	// tables named after them. HavocTune is not filled there and not sent.
+	for _, table := range []string{"WeaponsTune", "BattleReadyTune", "ProjectilesTune",
+		"OfficersTune", "GameModifiersTune"} {
 		n := ret.child(table)
-		if n == nil || n.tag != 0x0d {
-			t.Fatalf("%s is not an array (the rebuild walks its children)", table)
+		if n == nil || n.tag != 0x0d || len(n.children) == 0 {
+			t.Fatalf("%s is not a filled array (the rebuild walks its children)", table)
+		}
+	}
+	if ret.child("HavocTune") != nil {
+		t.Error("HavocTune sent; the client's backup load leaves that slot empty")
+	}
+	for table, want := range map[string]struct {
+		count       int
+		child, row  string
+		field, text string
+	}{
+		"AbilitiesTune": {24, "DN_AbilityPulse_OTS_DT", "AB_AS_Per_Pls_EnDec_BP", "m_contextActionType", "YCAT_None"},
+		"FeatsTune":     {75, "DN_Feats_AssaultHeavy", "EnergyOnThrust", "m_enabling", "OnAcquire()"},
+	} {
+		n := ret.child(table)
+		if n == nil || n.tag != 0x0c || len(n.children) != want.count {
+			t.Fatalf("%s is not an object of %d tables", table, want.count)
+		}
+		sub := n.child(want.child)
+		if sub == nil || sub.tag != 0x0d {
+			t.Fatalf("%s has no table %s", table, want.child)
+		}
+		found := false
+		for _, row := range sub.children {
+			if r := row.child("Name"); r != nil && r.str == want.row {
+				found = true
+				// As the game's export writes it (logged on a battle server
+				// 2026-12-11): enums without their type prefix.
+				if f := row.child(want.field); f == nil || f.str != want.text {
+					t.Errorf("%s/%s/%s.%s = %+v, want %q", table, want.child, want.row, want.field, f, want.text)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s/%s has no row %s", table, want.child, want.row)
+		}
+	}
+	// Fixed-size lists as the export writes them: "m_cooldownWin": [0, -1, 0.1, 0].
+	for _, row := range ret.child("BattleReadyTune").children {
+		if l := row.child("m_cooldownWin"); l == nil || l.tag != 0x0d || len(l.children) != 4 {
+			t.Errorf("BattleReadyTune row %v: m_cooldownWin is not a list of 4", row.child("Name"))
 		}
 	}
 	rows := func(table string) map[string]*mmogNode {

@@ -94,7 +94,7 @@
     };
     $('plTuneSave').onclick = () => {
       const mode = $('plTune').value;
-      if (mode === 'apply' && !confirm('Send the full tune reply to this account at its next login? Abilities may break for it until it is set back.')) return;
+      if (mode === 'apply' && !confirm('Send the full tune reply to this account at its next login? Its game then uses the server\'s balancing tables (the game\'s own plus the published Balancing version). Not yet confirmed in a live game.')) return;
       run(() => postJSON(base() + '/tune-test', { mode }), mode ? `Tune test "${mode}" set; it applies at the next login.` : 'Tune test off.');
     };
   }

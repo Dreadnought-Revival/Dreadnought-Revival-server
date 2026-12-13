@@ -2508,7 +2508,13 @@ func TestTunePayloadUsesClientParserShape(t *testing.T) {
 		t.Fatalf("read inflated packed document: %v", err)
 	}
 
-	returning := extractNamedMmogObject(t, document, "Returning")
+	// Set() gets the root's first child (2026-12-11, response_builders.go):
+	// "result", with "Returning" inside it.
+	result := extractNamedMmogObject(t, document, "result")
+	if status := protocol.ExtractStringField(result, fieldStatus); status != "ok" {
+		t.Fatalf("YA_Tune result.status = %q, want ok", status)
+	}
+	returning := extractNamedMmogObject(t, result, "Returning")
 	if version := protocol.ExtractStringField(returning, "Version"); version != "1.0.0" {
 		t.Fatalf("YA_Tune Version = %q, want 1.0.0", version)
 	}
@@ -2517,21 +2523,17 @@ func TestTunePayloadUsesClientParserShape(t *testing.T) {
 		"WeaponsTune",
 		"BattleReadyTune",
 		"ProjectilesTune",
-		"AbilitiesTune",
 		"OfficersTune",
-		"FeatsTune",
-		"HavocTune",
 		"GameModifiersTune",
 	} {
 		// An ARRAY of row objects since 2026-11-07 (tune_reply.go): the
 		// client's rebuild walks the table's children; a JSON string had none.
 		extractNamedMmogArray(t, returning, section)
 	}
-
-	result := extractNamedMmogObject(t, document, "result")
-	if status := protocol.ExtractStringField(result, fieldStatus); status != "ok" {
-		t.Fatalf("YA_Tune result.status = %q, want ok", status)
-	}
+	// One table per child, as the client's backup load builds these two
+	// (0x3C83D0, 2026-12-11); HavocTune is not sent (tune_reply_test.go).
+	extractNamedMmogObject(t, returning, "AbilitiesTune")
+	extractNamedMmogObject(t, returning, "FeatsTune")
 }
 
 func TestPlayerBootstrapAvoidsSyntheticOfficersAndPurchases(t *testing.T) {

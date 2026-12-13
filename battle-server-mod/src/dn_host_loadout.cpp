@@ -11627,8 +11627,14 @@ static void *__fastcall HookSpawnLoadoutLookup(void *gameMode, void *pc) {
 typedef void *(__fastcall *tGetTableAsJSON)(void *table, void *out, uint8_t flags);
 static tGetTableAsJSON g_origGetTableAsJSON = nullptr;
 
+// value is on the heap: officer effects are scripts as text, up to 1,314
+// characters in the game (SURVIVALINSTINCT.m_effects). Up to 2026-12-11 it was
+// char[72] and a longer value was silently skipped. mmogbrain's editor takes
+// up to tuneMaxTextLen (2000) characters; TUNE_MAX_VALUE leaves room.
+#define TUNE_MAX_VALUE 4096
 struct TuneChange {
-  char table[40], row[96], field[64], value[72];
+  char table[40], row[96], field[64];
+  char *value;
   char kind; // n, b, s
   bool applied;
 };
@@ -11655,8 +11661,14 @@ static void TuneFetchOnce() {
     const char *eol = (const char *)memchr(p, '\n', (size_t)(end - p));
     if (!eol)
       eol = end;
-    char line[512];
-    size_t ll = (size_t)(eol - p) < sizeof line - 1 ? (size_t)(eol - p) : sizeof line - 1;
+    // Longer than a line can be (table + row + field + kind + value): too
+    // long a line is dropped below, not cut.
+    static char line[TUNE_MAX_VALUE + 256];
+    if ((size_t)(eol - p) >= sizeof line) {
+      p = eol + 1;
+      continue;
+    }
+    size_t ll = (size_t)(eol - p);
     memcpy(line, p, ll);
     line[ll] = 0;
     p = eol + 1;
@@ -11675,13 +11687,16 @@ static void TuneFetchOnce() {
       continue;
     }
     if (nf != 5 || g_tuneCount >= TUNE_MAX_CHANGES || strlen(f[0]) >= 40 || strlen(f[1]) >= 96 ||
-        strlen(f[2]) >= 64 || strlen(f[4]) >= 72 || (f[3][0] != 'n' && f[3][0] != 'b' && f[3][0] != 's'))
+        strlen(f[2]) >= 64 || strlen(f[4]) >= TUNE_MAX_VALUE || (f[3][0] != 'n' && f[3][0] != 'b' && f[3][0] != 's'))
+      continue;
+    char *value = _strdup(f[4]);
+    if (!value)
       continue;
     TuneChange &c = g_tune[g_tuneCount++];
     strcpy_s(c.table, sizeof c.table, f[0]);
     strcpy_s(c.row, sizeof c.row, f[1]);
     strcpy_s(c.field, sizeof c.field, f[2]);
-    strcpy_s(c.value, sizeof c.value, f[4]);
+    c.value = value;
     c.kind = f[3][0];
     c.applied = false;
   }
@@ -11804,20 +11819,25 @@ static void TunePatchTable(const char *table, uint8_t *fstr) {
         ml += _snprintf_s(missing + ml, sizeof missing - ml, _TRUNCATE, " %s.%s", c.row, c.field);
       continue;
     }
-    wchar_t rep[80];
+    wchar_t *rep = (wchar_t *)malloc(sizeof(wchar_t) * (strlen(c.value) + 3));
+    if (!rep)
+      continue;
     int rlen = 0;
     if (c.kind == 's')
       rep[rlen++] = L'"';
-    for (const char *a = c.value; *a && rlen < 76; ++a)
+    for (const char *a = c.value; *a; ++a)
       rep[rlen++] = (wchar_t)(unsigned char)*a;
     if (c.kind == 's')
       rep[rlen++] = L'"';
     int nlen = len - (ve - vs) + rlen;
     wchar_t *next = (wchar_t *)malloc(sizeof(wchar_t) * (size_t)(nlen + 1));
-    if (!next)
+    if (!next) {
+      free(rep);
       continue;
+    }
     memcpy(next, work, sizeof(wchar_t) * (size_t)vs);
     memcpy(next + vs, rep, sizeof(wchar_t) * (size_t)rlen);
+    free(rep);
     memcpy(next + vs + rlen, work + ve, sizeof(wchar_t) * (size_t)(len - ve));
     next[nlen] = 0;
     free(work);

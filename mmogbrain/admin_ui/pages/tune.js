@@ -81,11 +81,14 @@
       const cur = eff(x); let input;
       if (x.kind === 'bool') { input = el('select', {}); ['true', 'false'].forEach((o) => input.append(el('option', { value: o }, o))); input.value = String(cur); }
       else if (x.kind === 'number') input = el('input', { type: 'number', step: 'any', value: String(cur) });
-      else if (x.kind === 'string') input = el('input', { type: 'text', maxlength: '200', value: String(cur) });
+      // Officer effects run to 1,314 characters: a long text gets a text box.
+      else if (x.kind === 'string') input = String(cur).length > 80
+        ? el('textarea', { maxlength: '2000', rows: '6' }, String(cur))
+        : el('input', { type: 'text', maxlength: '2000', value: String(cur) });
       else input = el('span', { class: 'muted', title: 'Only plain numbers, booleans and strings can be edited here.' }, 'not editable');
-      if (x.kind !== 'other') { input.dataset.field = x.field; input.dataset.kind = x.kind; input.dataset.cur = String(cur); input.dataset.orig = String(x.original); input.classList.add('tn-in'); }
+      if (x.kind !== 'other') { input.dataset.field = x.field; input.dataset.kind = x.kind; input.dataset.cur = String(cur); input.dataset.orig = String(x.original); input.dataset.whole = x.whole ? '1' : ''; input.classList.add('tn-in'); }
       const inDraft = x.draft !== null && x.draft !== undefined;
-      return el('tr', { class: inDraft && !same(x.draft, x.published) ? 'tn-changed' : '' }, el('td', {}, x.field, el('div', { class: 'muted tn-kind' }, x.kind)),
+      return el('tr', { class: inDraft && !same(x.draft, x.published) ? 'tn-changed' : '' }, el('td', {}, x.field, el('div', { class: 'muted tn-kind' }, x.kind === 'number' ? (x.whole ? 'whole number' : 'decimal') : x.kind)),
         el('td', { class: 'num' }, text(x.original)), el('td', { class: 'num' }, x.published === null || x.published === undefined ? el('span', { class: 'muted' }, 'same') : text(x.published)),
         el('td', {}, input));
     }), 'No field matches.', 4);
@@ -99,7 +102,8 @@
       if (inp.dataset.kind === 'number') {
         const n = Number(raw);
         if (raw === '' || !isFinite(n)) { bad = `${inp.dataset.field}: not a number`; return; }
-        if (/^-?\d+$/.test(inp.dataset.orig) && !Number.isInteger(n)) { bad = `${inp.dataset.field} is a whole number in the game`; return; }
+        // From the server: the browser reads the game's 1000.0 as 1000.
+        if (inp.dataset.whole && !Number.isInteger(n)) { bad = `${inp.dataset.field} is a whole number in the game`; return; }
         value = n;
       } else if (inp.dataset.kind === 'bool') value = raw === 'true';
       else if (/[\t\n\r"\\]/.test(raw)) { bad = `${inp.dataset.field}: no line breaks, quotes or backslashes`; return; }

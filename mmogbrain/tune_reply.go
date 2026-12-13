@@ -48,11 +48,23 @@ import (
 //	       "setting tune values (version: 0.0.0)" and changes NOTHING. Proves
 //	       the reply is read, at no risk.
 //	apply  version tuneApplyVersion: Set replaces the client's tables with
-//	       ours. Weapons, projectiles and officers are the client's own
-//	       cooked tables; abilities, feats and game modifiers are still our
-//	       reshaped subsets (GUESS shape, their consumers are not traced), so
-//	       abilities may misbehave for that account. Battle servers keep
-//	       their own tables either way (#16 step 2).
+//	       ours: since 2026-12-11 every slot as the client's own backup load
+//	       (0x3C83D0) fills it, from the same cooked tables, plus the live
+//	       balancing version for weapons, projectiles and officers. Until
+//	       then the reply never reached Set at all (Returning was not in the
+//	       root's first child; response_builders.go) and the client ran with
+//	       NO tables: no weapon or projectile data, 18,157 failed projectile
+//	       spawns in one session (2026-12-11).
+//	       GUESS (not seen on a client yet): that the client plays exactly
+//	       as with its own tables. Our extract matches the export in values
+//	       (enum prefixes and fixed lists normalised, dreadgameconfig
+//	       exportedTuneRow); row order and the case of a few row names
+//	       ("defaultRecruit") differ, which UE4's case-insensitive name
+//	       lookups should not mind.
+//	       NOT verified either: that check mode changes nothing. The client
+//	       also logs "Client synced to server version: backup-data", and if
+//	       that is the version Set compares, "0.0.0" applies the tables too
+//	       -- harmless now that they are the game's own.
 //
 // Everyone else gets the reply under the request name, which the client
 // drops (the safe state since 2026-09-24). DN_TUNE_SEND=1 still sends
@@ -117,7 +129,26 @@ func buildMmogTuneReplyFor(pid string) []byte {
 
 // appendTuneTable writes one tune table as the client walks it: a named
 // array of unnamed row objects, "Name" first, every field by its own name.
+//
+// A table set (AbilitiesTune, FeatsTune: a JSON object of tables) is an
+// object with one such array per table, named after the table.
 func appendTuneTable(b []byte, stack []int, name, rowsJSON string) ([]byte, []int) {
+	if strings.HasPrefix(strings.TrimSpace(rowsJSON), "{") {
+		var set map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(rowsJSON), &set); err != nil {
+			logrus.WithError(err).WithField("table", name).Warn("tune: table set is not a JSON object of tables")
+		}
+		keys := make([]string, 0, len(set))
+		for k := range set {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		b, stack = protocol.AppendObjectStart(b, stack, name)
+		for _, k := range keys {
+			b, stack = appendTuneTable(b, stack, k, string(set[k]))
+		}
+		return protocol.AppendObjectEnd(b, stack)
+	}
 	dec := json.NewDecoder(strings.NewReader(rowsJSON))
 	dec.UseNumber()
 	var rows []map[string]any
