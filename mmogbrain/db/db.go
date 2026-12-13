@@ -747,6 +747,14 @@ var migrations = []string{
 	`INSERT OR IGNORE INTO match_members(match_id, user_id) SELECT match_id, user_id FROM match_slots`,
 	// The host's -MatchID is how a battle server names its match (/battle/*).
 	`CREATE INDEX IF NOT EXISTS matches_battle_match_id ON matches(battle_match_id)`,
+	// Per-player lookups on the results (2026-12-13): the dashboard's player
+	// list ran four sub-queries per account over every result (17,418 rows,
+	// key match_id first) -- 4.5 s for one page; with this index 0.017 s on
+	// a copy. The profile, statistics and contracts read it by player too.
+	`CREATE INDEX IF NOT EXISTS battle_results_user ON battle_results(user_id, created_at)`,
+	// The same for the per-match figures (247,552 rows): the Statistics
+	// screen (match_statistics.go) and the fair-play pages read them by player.
+	`CREATE INDEX IF NOT EXISTS battle_result_stats_user ON battle_result_stats(user_id, stat)`,
 }
 
 func Open(path string) (*sql.DB, error) {
