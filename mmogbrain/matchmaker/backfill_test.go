@@ -96,7 +96,9 @@ func TestBackfillKeepsASquadTogether(t *testing.T) {
 	m, _ := pvpMatchmaker(t, database, 4)
 	m.BackfillWindow = 3 * time.Minute
 	m.BackfillModes = map[string]bool{"TDM": true}
-	addRunningMatch(t, m, "running", "TDM", 1, 30*time.Second, true, map[string]int{"a": 1, "b": 2})
+	// 1 v 0 (was 1 v 1 until 2026-12-11: putting the squad there made it
+	// 3 v 1, which a late join may no longer do -- TestBackfillKeepsTeamsEven).
+	addRunningMatch(t, m, "running", "TDM", 1, 30*time.Second, true, map[string]int{"a": 1})
 	now := time.Now().UTC().Format(time.RFC3339)
 	queueParty(t, database, "q1", "leader", "sq", now)
 	queueParty(t, database, "q2", "member", "sq", now)
@@ -104,8 +106,8 @@ func TestBackfillKeepsASquadTogether(t *testing.T) {
 		t.Fatalf("placed %d (err %v), want the squad of 2", placed, err)
 	}
 	teams := slotTeams(t, database)
-	if teams["leader"] != teams["member"] {
-		t.Errorf("squad split: %v", teams)
+	if teams["leader"] != teams["member"] || teams["leader"] != 2 {
+		t.Errorf("squad split or on the full side: %v", teams)
 	}
 
 	// Now full (4/4): a third squad member's party of 2 does not fit.

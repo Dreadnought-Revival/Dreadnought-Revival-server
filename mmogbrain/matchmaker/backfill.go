@@ -119,18 +119,31 @@ func (m *Matchmaker) backfill(gameMode string, tierMin, fleetType int, pvpOnly b
 	placed := 0
 	for _, g := range groups {
 		var target *backfillMatch
+		team := 1
 		for _, bm := range matches {
-			if bm.total+len(g) <= maxPlayers {
-				target = bm
-				break
+			if bm.total+len(g) > maxPlayers {
+				continue
 			}
+			t := 1
+			if pvp && bm.teams[2] < bm.teams[1] {
+				t = 2
+			}
+			// A PvP late join must not tip the teams: the humans per side
+			// may differ by at most 1 afterwards, or by no more than before.
+			// A squad stays whole, so a squad of 4 put into a 1 v 1 made it
+			// 5 v 1 (2026-12-11 19:43, players' report "4 squad and 2
+			// randoms join, it's 5 against 1"; the side with more humans
+			// won 345 of 395 uneven PvP matches that week). Such a squad
+			// starts a match of its own instead, whose other side the next
+			// late joiners then fill.
+			if pvp && !backfillKeepsBalance(bm.teams[1], bm.teams[2], t, len(g)) {
+				continue
+			}
+			target, team = bm, t
+			break
 		}
 		if target == nil {
 			continue
-		}
-		team := 1
-		if pvp && target.teams[2] < target.teams[1] {
-			team = 2
 		}
 		for _, e := range g {
 			if _, err := m.DB.Exec(`INSERT OR REPLACE INTO match_slots(match_id,user_id,team) VALUES(?,?,?)`, target.id, e.UserID, team); err != nil {
@@ -154,4 +167,25 @@ func (m *Matchmaker) backfill(gameMode string, tierMin, fleetType int, pvpOnly b
 		}).Info("matchmaker: backfilled a running match instead of starting a new one")
 	}
 	return placed, nil
+}
+
+// backfillKeepsBalance reports whether putting a group of n humans on team
+// (1 or 2) of a match with t1 and t2 humans leaves the sides at most 1 apart,
+// or no further apart than they were.
+func backfillKeepsBalance(t1, t2, team, n int) bool {
+	before := absInt(t1 - t2)
+	if team == 1 {
+		t1 += n
+	} else {
+		t2 += n
+	}
+	after := absInt(t1 - t2)
+	return after <= 1 || after <= before
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
