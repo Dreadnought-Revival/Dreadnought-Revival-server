@@ -86,7 +86,7 @@
       <section class="manage"><h2>Restart mmogbrain</h2>
         <div class="muted" style="margin-bottom:8px">Waits until no battle server is running, then restarts mmogbrain with scripts/start-services.sh (which reads run/secrets.env again). Everyone online is disconnected, as with a restart by hand; the game server is back in a few seconds.</div>
         <div id="rsIdle">
-          <div class="row"><label class="check"><input type="checkbox" id="rsHold" checked> Hold new matches while waiting (players can still queue)</label></div>
+          <div class="row"><label class="check"><input type="checkbox" id="rsHold" checked> Close the queue while waiting (no new matches; players who queue are told an update is coming)</label></div>
           <input id="rsAnnounce" type="text" maxlength="300" style="width:100%" value="The server restarts when the current matches have ended. It will be back in a minute.">
           <div class="row" style="margin-top:8px"><button class="btn danger" id="rsStart" type="button">Restart when idle</button><span class="muted">The text above goes to Global chat when the wait starts; leave it empty to send nothing.</span></div>
         </div>

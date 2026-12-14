@@ -321,6 +321,11 @@ func buildMmogEnterMatchmakingPayload(requestName string, playerPID string, payl
 	if status.state == "matched" {
 		return buildMmogMatchmakingPayload(requestName, status)
 	}
+	// Queue closed for an update (queue_close.go): refused, and told why.
+	if closed, message := queueClosedState(); closed {
+		tellQueueClosed(pid, false)
+		return buildMmogMatchmakingErrorPayload(requestName, 2, "queue_closed", message)
+	}
 
 	// Client's matchmaking request builder (FUN_142a196e0) sends the mode
 	// selection as "GameType" (single mode) or "GameTypes" (multi-mode) —

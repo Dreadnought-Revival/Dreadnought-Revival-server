@@ -18,6 +18,8 @@ func init() { adminRegisterAPI(registerAdminQueue) }
 
 func registerAdminQueue(api *mux.Router) {
 	api.HandleFunc("/queue", adminAPIQueue).Methods(http.MethodGet)
+	api.HandleFunc("/queue/close", adminAPIQueueClose).Methods(http.MethodPost)
+	api.HandleFunc("/queue/open", adminAPIQueueOpen).Methods(http.MethodPost)
 }
 
 type adminQueueEntry struct {
@@ -46,7 +48,7 @@ func adminAPIQueue(w http.ResponseWriter, _ *http.Request) {
 	buckets := []*adminQueueBucket{}
 	forming := []map[string]any{}
 	if database == nil {
-		writeAdminJSON(w, map[string]any{"entries": entries, "totals": buckets, "forming": forming, "waiting": 0})
+		writeAdminJSON(w, map[string]any{"entries": entries, "totals": buckets, "forming": forming, "waiting": 0, "queue_closed": queueClosedJSON()})
 		return
 	}
 	// Names joined in the one query: the store has ONE connection.
@@ -137,5 +139,5 @@ func adminAPIQueue(w http.ResponseWriter, _ *http.Request) {
 		}
 		forming = append(forming, map[string]any{"id": f.id, "mode": f.mode, "map": adminMapName(f.mapName), "created": f.created, "fleet_type": f.fleet, "players": pl})
 	}
-	writeAdminJSON(w, map[string]any{"entries": entries, "totals": buckets, "forming": forming, "waiting": waiting})
+	writeAdminJSON(w, map[string]any{"entries": entries, "totals": buckets, "forming": forming, "waiting": waiting, "queue_closed": queueClosedJSON()})
 }

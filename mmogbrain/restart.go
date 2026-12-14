@@ -119,8 +119,10 @@ func startRestartWait(r *http.Request, hold bool, announce string) error {
 	restartState.cancel = cancel
 	restartState.mu.Unlock()
 
-	if hold && activeMatchmaker != nil {
-		activeMatchmaker.SetHold(true)
+	// "Hold" closes the queue (queue_close.go): no new matches, waiting
+	// players taken out, anyone queueing told an update is coming.
+	if hold {
+		closeQueue("")
 	}
 	if announce != "" {
 		socialHubInstance.serverLine(announce)
@@ -170,9 +172,7 @@ func restartCheck() bool {
 	if waited > restartMaxWait {
 		restartState.pending, restartState.stage = false, ""
 		restartState.mu.Unlock()
-		if activeMatchmaker != nil {
-			activeMatchmaker.SetHold(false)
-		}
+		openQueue()
 		adminAuditSystem("restart gave up", map[string]any{"waited": waited.Round(time.Second).String(), "running": n})
 		return true
 	}
@@ -185,9 +185,7 @@ func restartNow(waited time.Duration) {
 		restartState.mu.Lock()
 		restartState.pending, restartState.stage, restartState.lastErr = false, "", "restart failed: "+err.Error()
 		restartState.mu.Unlock()
-		if activeMatchmaker != nil {
-			activeMatchmaker.SetHold(false)
-		}
+		openQueue()
 		adminAuditSystem("restart failed", map[string]any{"error": err.Error()})
 		return
 	}
@@ -218,8 +216,8 @@ func cancelRestartWait() bool {
 	close(restartState.cancel)
 	hold := restartState.holdMatches
 	restartState.mu.Unlock()
-	if hold && activeMatchmaker != nil {
-		activeMatchmaker.SetHold(false)
+	if hold {
+		openQueue()
 	}
 	return true
 }
