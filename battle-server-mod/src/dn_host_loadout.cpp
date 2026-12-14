@@ -1308,6 +1308,9 @@ static void NetStatsTick(uint8_t *gm);
 // once-per-game-mode log line below answers it for each mode.
 #define OFF_GM_NPC_COUNT 0x970
 #define OFF_GM_TEAM_SIZE 0x97C
+#define OFF_GM_NPC_SPAWN_DEBUG 0x98D // bool read only by GetRandSpawnForNPC's class-count log (0x371B50)
+#define YGMT_TDM 3                   // EYGameModeType, host log "type 3" on Team Deathmatch
+#define YGMT_TURBO_TDM 21            // host log "type 21" on Turbo TDM
 
 static void FlushPendingEomStats();
 
@@ -1317,6 +1320,7 @@ static void ConquestTick(uint8_t *gm);
 static void ReportFarAway(uint8_t *pawn, const char *what);
 static void NpcAiStartTick(uint8_t *gm);
 static void BotTuneTick(uint8_t *gm);
+static void BotTacticsTick(uint8_t *gm);
 
 static bool ClassChainContains(UObjectMin *obj, const char *needle);
 
@@ -1340,6 +1344,22 @@ static void __fastcall HookGameModeTimer(void *gameMode) {
         Logf("bots: game mode %p type %d: bot list %d entries, team size %d",
              gameMode, type, *(int32_t *)(gm + OFF_GM_NPC_COUNT),
              *(int32_t *)(gm + OFF_GM_TEAM_SIZE));
+        // Bot team composition, measured (2026-12-14): the game's own spawn
+        // debug flag. AYGameMode_Multiplayer::GetRandSpawnForNPC (0x371B50)
+        // picks each bot's ship: it counts the five classes on the bot's team
+        // (players and bots), keeps the classes under
+        // m_maxSpawnsPerClassInATeam (gm+0x988, 2 in every mode here), narrows
+        // the bot list entry's spawn IDs to those classes and the team's tier
+        // -- falling back to ALL of the entry's ships when none fits -- and
+        // picks one at random. With gm+0x98D set it logs, per spawn, "classes
+        // count for team %d:", "possible classes after base class limit:" and
+        // the candidate ships (error level, so always written). Team
+        // Deathmatch and Turbo TDM only, to find how often the fallback
+        // stacks one class before the composition is changed.
+        if ((type == YGMT_TDM || type == YGMT_TURBO_TDM) && IsReadable(gm + OFF_GM_NPC_SPAWN_DEBUG, 1)) {
+          gm[OFF_GM_NPC_SPAWN_DEBUG] = 1;
+          Logf("bots: spawn debug on (type %d): the game logs each bot's class choice", type);
+        }
       }
       // TE: fill once, then no respawns. The fill has happened once the AI
       // targets are set (gm+0x980/0x984, written by 0x3678F0 when the teams are
@@ -1392,6 +1412,7 @@ static void __fastcall HookGameModeTimer(void *gameMode) {
   NpcAiStartTick(gm);
   BotTuneTick(gm);
   PlayersTick(gm);
+  BotTacticsTick(gm);
   EscalationTick(gm);
   ClassTimeTick(gm);
   SpeedCheckTick(gm);
@@ -4385,6 +4406,258 @@ static void BotTuneDefaultObject(uint8_t *cdo) {
 // Every loaded controller class, every few seconds: the mode's bot set loads
 // with the map, long before the first bot spawns, and anything loaded later
 // is caught here or by the hook below, before its values are copied.
+// ---------------------------------------------------------------------------
+// Bots counter an unbalanced enemy team (2026-12-14, operator: "if all players
+// play healers the AI can counter them with other ships like artillery").
+//
+// AYGameMode_Multiplayer::GetRandSpawnForNPC (0x371B50) picks each bot's ship
+// from its bot list entry's spawn IDs: classes under the per-class cap
+// (gm+0x988) on the bot's OWN team, then the team's tier, then at random. It
+// never looks at the other team. When the enemy team's PLAYERS lean on one
+// class -- at least 2 of them in it, and at least half of the enemy players --
+// the mod keeps the game's tier and cap but swaps the pick for a counter of
+// that class: a ship of the same tier from the same entry, of a counter class
+// still under the cap on the bot's team. Otherwise the game's pick stands.
+// Every swap is logged ("bot class: ...").
+//
+// Class index (0x303E30, from EYShipClass): 0 Dreadnought, 1 Corvette,
+// 2 Artillery Cruiser, 3 Tactical Cruiser, 4 Destroyer -- the order the game
+// logs its class counts in.
+//
+// GUESS: the counter table below is a game-design choice (no source in the
+// game data), e.g. healers (Tactical) are answered by Artillery (burst from
+// range) and Corvettes (dive). Adjust here.
+static const char *kClassName[5] = {"Dreadnought", "Corvette", "Artillery", "Tactical", "Destroyer"};
+static const int kCounters[5][2] = {
+    {2, 4}, // Dreadnought <- Artillery, Destroyer
+    {4, 3}, // Corvette    <- Destroyer, Tactical
+    {1, 4}, // Artillery   <- Corvette, Destroyer
+    {2, 1}, // Tactical    <- Artillery, Corvette
+    {0, 2}, // Destroyer   <- Dreadnought, Artillery
+};
+static int g_humanClasses[3][5];  // per team: players per class (PlayersTick)
+static int8_t g_botClass[512];    // per bot list entry: class of its current or last ship, -1 none
+static void *g_botClassGm = nullptr;
+
+static int ShipClassIndex(int eyShipClass) {
+  switch (eyShipClass) {
+  case 1: case 6: case 7: return 0;
+  case 2: case 8: case 9: return 1;
+  case 3: case 10: case 11: return 2;
+  case 4: case 12: case 13: return 3;
+  case 5: case 14: case 15: return 4;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------------------
+// Bot tactics against an unbalanced enemy team (2026-12-14, operator: "they
+// need to change tactics if the enemy team is not in balance").
+//
+// A bot's tactics are the variables of its Behavior blueprint (VH_STD_ / VH_TDM_
+// *_Behavior_YAICtrl_BP, read from the cooked defaults): its decision graph
+// picks charge / skirmish / hit-and-run / avoid / ambush / escape from them,
+// e.g. MaximumDistanceToAmbushSupport (how far it goes after a Tactical
+// Cruiser, 30-40k), HitAndRunEngageDistance, AvoidOptimalDist, GroupedRange,
+// SelfDamagedStateHealthPercentage (when it runs). When the enemy team's
+// players lean on one class -- the same rule as the class choice: at least 2
+// of them and at least half -- every living bot of the other team gets that
+// profile's factors on its blueprint's own values; otherwise (and when it
+// changes back) the blueprint's own values. Per live controller, every 3 s,
+// Team Deathmatch and Turbo TDM only; a field a bot type does not have is
+// skipped.
+//
+// GUESS: the meaning of each variable is read from its name, and the factors
+// are a design choice. Whether bots then visibly fight differently is for a
+// played match to show.
+struct TacticField {
+  const char *name;
+  float factor;
+};
+struct TacticProfile {
+  const char *name;
+  TacticField f[16];
+};
+// Per profile, factors for the variables each bot type's Behavior blueprint
+// has (cooked defaults, 2026-12-14): Dreadnought GroupedRange,
+// PerceptIsolated/GroupedEnemyRange, isolatedRange, damgedHealthPercentage,
+// targetDamagedMaxRange; Destroyer Avoid*Dist, AquireWeakEnemyMaxRange,
+// CloseEnemyStateDistance, DamagedStateHealthPercentage; Artillery snipe*Dist,
+// CloseEnemyStateDistance, DamagedRunAway_*, DamagedStateHealthPercentage,
+// targetDamagedMaxRange; Tactical MostDamagedNear/FarRange,
+// SelfDamagedStateHealthPercentage, CloseEnemyStateDistance; Corvette ambush
+// per enemy class, hit-and-run, isolated enemies, LongRangeApproach,
+// HealthPercentageToTriggerRecoverBehavior. A name a bot type does not have is
+// skipped, so one list serves all five.
+static const TacticProfile kTactics[5] = {
+    // enemy players mostly Dreadnoughts: stay out of their reach, stay together
+    {"keep range vs dreadnoughts",
+     {{"GroupedRange", 0.7f}, {"damgedHealthPercentage", 1.2f},                                    // Dreadnought
+      {"AvoidMinimalDist", 1.3f}, {"AvoidOptimalDist", 1.3f},                                       // Destroyer
+      {"snipeOptimalDist", 1.2f}, {"targetDamagedMaxRange", 1.2f},                                  // Artillery (+Dread)
+      {"SelfDamagedStateHealthPercentage", 1.2f},                                                   // Tactical
+      {"MaximumDistanceToAmbushDamagedEnemy", 1.5f}, {}}},                                          // Corvette
+    // mostly Corvettes: stay grouped, react to them sooner
+    {"group up vs corvettes",
+     {{"GroupedRange", 0.6f},                                                                       // Dreadnought
+      {"AvoidOptimalDist", 0.8f}, {"AquireWeakEnemyMaxRange", 1.3f}, {"CloseEnemyStateDistance", 1.4f}, // Destroyer/Artillery/Tactical
+      {"DamagedRunAway_OptimalDistance", 1.3f},                                                     // Artillery
+      {"MostDamagedNearRange", 1.3f},                                                               // Tactical
+      {"MaximumDistanceToAmbushScout", 1.5f}, {}}},                                                 // Corvette
+    // mostly Artillery: close the distance, go after the isolated ones
+    {"close in on artillery",
+     {{"PerceptIsolatedEnemyRange", 1.3f}, {"isolatedRange", 1.3f},                                // Dreadnought
+      {"AvoidMinimalDist", 0.6f}, {"AvoidOptimalDist", 0.6f},                                       // Destroyer
+      {"snipeOptimalDist", 1.2f}, {"snipeMaxDist", 1.2f},                                           // Artillery: counter-snipe from further
+      {"CloseEnemyStateDistance", 1.2f},                                                            // Tactical/Destroyer
+      {"HitAndRunEngageDistance", 1.5f}, {"LongRangeApproach_AbortDistance", 0.6f},
+      {"IsolatedEnemyRange", 1.3f}, {}}},                                                           // Corvette
+    // mostly Tactical Cruisers (healers): pressure -- hunt them and the damaged, retreat later
+    {"pressure the healers",
+     {{"damgedHealthPercentage", 1.4f}, {"targetDamagedMaxRange", 1.3f},                          // Dreadnought/Artillery
+      {"AquireWeakEnemyMaxRange", 1.6f}, {"AvoidOptimalDist", 0.8f}, {"DamagedStateHealthPercentage", 0.7f}, // Destroyer/Artillery
+      {"SelfDamagedStateHealthPercentage", 0.8f},                                                   // Tactical
+      {"MaximumDistanceToAmbushSupport", 2.0f}, {"HitAndRunEngageDistance", 1.3f},
+      {"HealthPercentageToTriggerRecoverBehavior", 0.75f}, {}}},                                   // Corvette
+    // mostly Destroyers: keep them at range, retreat earlier
+    {"kite the destroyers",
+     {{"GroupedRange", 0.7f},                                                                       // Dreadnought
+      {"AvoidOptimalDist", 1.2f},                                                                   // Destroyer
+      {"snipeMinDist", 1.3f}, {"snipeOptimalDist", 1.3f}, {"CloseEnemyStateDistance", 1.3f},
+      {"DamagedStateHealthPercentage", 1.3f},                                                       // Artillery
+      {"SelfDamagedStateHealthPercentage", 1.3f}, {"MostDamagedFarRange", 1.2f},                    // Tactical
+      {"HitAndRundDisengageDistance", 1.3f}, {"HealthPercentageToTriggerRecoverBehavior", 1.25f}, {}}}, // Corvette
+};
+// Every field any profile sets (so a profile that drops a field puts it back).
+static const char *kTacticFields[] = {
+    "GroupedRange", "damgedHealthPercentage", "targetDamagedMaxRange", "PerceptIsolatedEnemyRange", "isolatedRange",
+    "AvoidMinimalDist", "AvoidOptimalDist", "AquireWeakEnemyMaxRange", "CloseEnemyStateDistance",
+    "DamagedStateHealthPercentage", "snipeMinDist", "snipeOptimalDist", "snipeMaxDist", "DamagedRunAway_OptimalDistance",
+    "SelfDamagedStateHealthPercentage", "MostDamagedNearRange", "MostDamagedFarRange",
+    "MaximumDistanceToAmbushDamagedEnemy", "MaximumDistanceToAmbushScout", "MaximumDistanceToAmbushSupport",
+    "HitAndRunEngageDistance", "HitAndRundDisengageDistance", "LongRangeApproach_AbortDistance", "IsolatedEnemyRange",
+    "HealthPercentageToTriggerRecoverBehavior"};
+#define TACTIC_FIELD_COUNT ((int)(sizeof kTacticFields / sizeof kTacticFields[0]))
+
+// Offsets of the tactic fields on one controller class (-1: absent or not a
+// float), cached per class.
+struct TacticClass {
+  void *cls;
+  int off[TACTIC_FIELD_COUNT];
+};
+static TacticClass g_tacticClasses[96];
+static const TacticClass *TacticClassFor(UObjectMin *obj) {
+  void *cls = obj->Class;
+  for (auto &c : g_tacticClasses)
+    if (c.cls == cls)
+      return &c;
+  for (auto &c : g_tacticClasses) {
+    if (c.cls)
+      continue;
+    c.cls = cls;
+    for (int k = 0; k < TACTIC_FIELD_COUNT; ++k) {
+      c.off[k] = -1;
+      for (UObjectMin *cl = obj->Class; cl && IsReadable(cl, 0x40) && c.off[k] < 0;
+           cl = *(UObjectMin **)((uint8_t *)cl + OFF_USTRUCT_SUPER))
+        for (UObjectMin *f = *(UObjectMin **)((uint8_t *)cl + 0x38); f && IsReadable(f, 0x58); f = *(UObjectMin **)((uint8_t *)f + 0x28)) {
+          const char *fn = NameText(f->Name);
+          if (fn && !strcmp(fn, kTacticFields[k])) {
+            if (!strcmp(ClassNameOf(f), "FloatProperty"))
+              c.off[k] = (int)*(uint32_t *)((uint8_t *)f + 0x50);
+            break;
+          }
+        }
+    }
+    int found = 0;
+    for (int k = 0; k < TACTIC_FIELD_COUNT; ++k)
+      found += c.off[k] > 0;
+    const char *cn = NameText(((UObjectMin *)cls)->Name);
+    Logf("bot tactics: %s has %d of %d tactic fields", cn ? cn : "?", found, TACTIC_FIELD_COUNT);
+    return &c;
+  }
+  return nullptr;
+}
+
+static int g_tacticProfile[3] = {-2, -2, -2}; // per team: -1 none, 0-4 kTactics; -2 not decided yet
+static void *g_tacticGm = nullptr;
+
+static void BotTacticsTick(uint8_t *gm) {
+  static DWORD s_last = 0;
+  DWORD now = GetTickCount();
+  if (s_last && now - s_last < 3000)
+    return;
+  s_last = now;
+  __try {
+    uint8_t *gs = IsReadable(gm + OFF_GM_GAMESTATE, 8) ? *(uint8_t **)(gm + OFF_GM_GAMESTATE) : nullptr;
+    if (!gs || !IsReadable(gs + OFF_GS_GAME_MODE_TYPE, 1))
+      return;
+    int type = gs[OFF_GS_GAME_MODE_TYPE];
+    if (type != YGMT_TDM && type != YGMT_TURBO_TDM)
+      return;
+    if (g_tacticGm != gm) {
+      g_tacticGm = gm;
+      g_tacticProfile[1] = g_tacticProfile[2] = -2;
+    }
+    // A profile per team, from the OTHER team's players.
+    int profile[3] = {-1, -1, -1};
+    for (int team = 1; team <= 2; ++team) {
+      int enemy = 3 - team, total = 0, top = 0;
+      for (int c = 0; c < 5; ++c) {
+        total += g_humanClasses[enemy][c];
+        if (g_humanClasses[enemy][c] > g_humanClasses[enemy][top])
+          top = c;
+      }
+      int topN = g_humanClasses[enemy][top];
+      if (topN >= 2 && topN * 2 >= total)
+        profile[team] = top;
+      if (profile[team] != g_tacticProfile[team]) {
+        if (profile[team] >= 0)
+          Logf("bot tactics: team %d -- enemy players lean on %s (%d of %d): profile \"%s\"", team,
+               kClassName[top], topN, total, kTactics[profile[team]].name);
+        else if (g_tacticProfile[team] >= 0)
+          Logf("bot tactics: team %d -- enemy team balanced again: the bots' own values", team);
+        g_tacticProfile[team] = profile[team];
+      }
+    }
+    void *npcCls = *(void **)(g_base + OFF_CLASSPTR_NPC_AI_CONTROLLER);
+    FUObjectArrayMin *arr = GObjects();
+    if (!npcCls || !arr || !arr->Objects)
+      return;
+    for (int i = 0; i < arr->NumElements; ++i) {
+      UObjectMin *o = arr->Objects[i].Object;
+      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) || !o->Class ||
+          !ClassIsAncestor(o->Class, npcCls))
+        continue;
+      uint8_t *ctrl = (uint8_t *)o;
+      uint8_t *pawn = IsReadable(ctrl + OFF_CONTROLLER_PAWN, 8) ? *(uint8_t **)(ctrl + OFF_CONTROLLER_PAWN) : nullptr;
+      if (!pawn || !IsReadable(pawn + OFF_SHIP_TEAM, 1))
+        continue;
+      int team = pawn[OFF_SHIP_TEAM];
+      if (team != 1 && team != 2)
+        continue;
+      const TacticClass *tc = TacticClassFor(o);
+      uint8_t *cdo = *(uint8_t **)((uint8_t *)o->Class + OFF_UCLASS_DEFAULT_OBJECT);
+      if (!tc || !cdo)
+        continue;
+      for (int k = 0; k < TACTIC_FIELD_COUNT; ++k) {
+        int off = tc->off[k];
+        if (off <= 0 || !IsReadable(cdo + off, 4) || !IsReadable(ctrl + off, 4))
+          continue;
+        float factor = 1.0f;
+        if (profile[team] >= 0)
+          for (const TacticField &f : kTactics[profile[team]].f)
+            if (f.name && !strcmp(f.name, kTacticFields[k]))
+              factor = f.factor;
+        float want = *(float *)(cdo + off) * factor;
+        if (*(float *)(ctrl + off) != want)
+          *(float *)(ctrl + off) = want;
+      }
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("bot tactics: EXCEPTION 0x%08X; tactics left as they are", GetExceptionCode());
+  }
+}
+
 static void BotTuneTick(uint8_t *gm) {
   (void)gm;
   BotTune &t = g_botTune;
@@ -5799,6 +6072,7 @@ struct PlayerSeen {
   char fleet[33];   // the match fleet's id (/battle/player fleet=), "" = none
   DWORD fleetSince; // GetTickCount() when it was learned
   int fleetSends;   // ClientSetActiveFleetId sends so far
+  int lastClass;    // class index (0-4, ShipClassIndex) of the last ship seen; -1 none
 };
 static PlayerSeen g_seen[128];
 
@@ -5819,6 +6093,7 @@ static PlayerSeen *SeenFor(void *pc) {
     freeSlot->fleet[0] = 0;
     freeSlot->fleetSince = 0;
     freeSlot->fleetSends = 0;
+    freeSlot->lastClass = -1;
   }
   return freeSlot;
 }
@@ -6403,6 +6678,7 @@ static void PlayersTick(uint8_t *gm) {
     PruneDeparted(arr, count);
     int humans = 0;
     int humansOnTeam[3] = {0, 0, 0};
+    int humanClasses[3][5] = {};
     for (int i = 0; i < count; ++i) {
       uint8_t *pri = arr[i];
       if (!IsReadable(pri, OFF_PRI_TEAM + 1))
@@ -6441,10 +6717,24 @@ static void PlayersTick(uint8_t *gm) {
       int t = pri[OFF_PRI_TEAM];
       if (t == 1 || t == 2)
         ++humansOnTeam[t];
+      // The class each human flies, or flew last (dead, in orbit), for the
+      // bots' counter choice (BotClassChoice).
+      if (IsReadable(pc + OFF_CONTROLLER_PAWN, 8)) {
+        uint8_t *pawn = *(uint8_t **)(pc + OFF_CONTROLLER_PAWN);
+        if (pawn && IsReadable(pawn + OFF_PAWN_SHIP_CLASS, 1)) {
+          int ci = ShipClassIndex(pawn[OFF_PAWN_SHIP_CLASS]);
+          if (ci >= 0)
+            seen->lastClass = ci;
+        }
+      }
+      if ((t == 1 || t == 2) && seen->lastClass >= 0)
+        ++humanClasses[t][seen->lastClass];
       if (!seen->named)
         NamePlayer(gm, pc, seen);
       SendActiveFleet(pc, seen);
     }
+
+    memcpy(g_humanClasses, humanClasses, sizeof g_humanClasses);
 
     // Humans take bot slots on their own team, in any mode with bots
     // (m_enableSpawnAI set): proving ground (all humans on team 1) and PvP.
@@ -6464,15 +6754,23 @@ static void PlayersTick(uint8_t *gm) {
       }
       if (forced > 0) {
         ExtendBotList(gm, forced);
-        // m_maxSpawnsPerClassInATeam (+0x988, SDK) is 2 in the TDM data; a
-        // designer cap on bots per ship class that would hold a big side far
-        // under its team size. Raised to the team size with DNTeamSize.
-        // GUESS: where the game reads it is not traced.
+        // m_maxSpawnsPerClassInATeam (+0x988, SDK) is 2 in every mode's data:
+        // the game's own team balance. GetRandSpawnForNPC (0x371B50, traced
+        // 2026-12-14) counts the five classes on the bot's team, players
+        // included, and spawns only classes under this cap. Raised only as
+        // far as the team size needs -- five classes, so ceil(size / 5): 8 ->
+        // 2, 20 -> 4, 40 -> 8. Until 2026-12-14 it was raised to the team
+        // size itself (8), which switched the balance off: a side could get
+        // three or more ships of one class (9 of 38 spawns in the first two
+        // measured TDM matches). Every bot list entry already holds its side's
+        // whole ship set (smoke host, Highlands TDM: 48 entries, ~27 spawn
+        // IDs each), so the cap alone decides.
+        int perClass = (forced + 4) / 5;
         if (*(int32_t *)(gm + OFF_GM_MAX_SPAWNS_PER_CLASS) > 0 &&
-            *(int32_t *)(gm + OFF_GM_MAX_SPAWNS_PER_CLASS) < forced) {
-          Logf("team size: max spawns per class in a team %d -> %d (DNTeamSize)",
-               *(int32_t *)(gm + OFF_GM_MAX_SPAWNS_PER_CLASS), forced);
-          *(int32_t *)(gm + OFF_GM_MAX_SPAWNS_PER_CLASS) = forced;
+            *(int32_t *)(gm + OFF_GM_MAX_SPAWNS_PER_CLASS) < perClass) {
+          Logf("team size: max spawns per class in a team %d -> %d (team size %d over 5 classes)",
+               *(int32_t *)(gm + OFF_GM_MAX_SPAWNS_PER_CLASS), perClass, forced);
+          *(int32_t *)(gm + OFF_GM_MAX_SPAWNS_PER_CLASS) = perClass;
         }
       }
       BotCensusTick(gm);
@@ -11572,6 +11870,280 @@ static void HavocDirectorTick(uint8_t *gm) {
                               : s_phase == 3 ? completeSecs - s_secs + upgradeSecs : -1);
 }
 
+#define RVA_GET_RAND_SPAWN_FOR_NPC 0x371B50 // AYGameMode_Multiplayer::GetRandSpawnForNPC(gm, npc index) -> spawn id index
+#define RVA_SPAWN_ID_CLASS 0x2D2930         // (dataset, FName) -> EYShipClass byte
+#define RVA_SPAWN_ID_TIER 0x2D2D50          // (dataset, FName) -> tier
+typedef uint32_t(__fastcall *tGetRandSpawnForNpc)(void *gm, int npc);
+typedef uint8_t(__fastcall *tSpawnIdClass)(void *dataset, uint64_t id);
+typedef int64_t(__fastcall *tSpawnIdTier)(void *dataset, uint64_t id);
+static tGetRandSpawnForNpc g_origGetRandSpawnForNpc = nullptr;
+
+static uint32_t __fastcall HookGetRandSpawnForNpc(void *gameMode, int npc) {
+  uint32_t pick = g_origGetRandSpawnForNpc(gameMode, npc);
+  __try {
+    uint8_t *gm = (uint8_t *)gameMode;
+    if (g_botClassGm != gm) {
+      memset(g_botClass, -1, sizeof g_botClass);
+      g_botClassGm = gm;
+    }
+    int n = *(int32_t *)(gm + OFF_GM_NPC_COUNT);
+    uint8_t *list = *(uint8_t **)(gm + OFF_GM_NPC_LIST);
+    if (pick == 0xFFFFFFFFu || npc < 0 || npc >= n || npc >= 512 || !IsReadable(list, (size_t)n * NPC_ENTRY_SIZE))
+      return pick;
+    uint8_t *e = list + (size_t)npc * NPC_ENTRY_SIZE;
+    int team = e[8];
+    uint64_t *ids = *(uint64_t **)(e + 0x10);
+    int nid = *(int32_t *)(e + 0x18);
+    uint8_t *scene = (uint8_t *)((tGetSceneManager)(g_base + RVA_COMBAT_SCENE_MANAGER))();
+    void *dataset = scene && IsReadable(scene + 0x3D0, 8) ? *(void **)(scene + 0x3D0) : nullptr;
+    if ((team != 1 && team != 2) || !ids || (int)pick >= nid || !dataset || !IsReadable(ids, (size_t)nid * 8))
+      return pick;
+    tSpawnIdClass idClass = (tSpawnIdClass)(g_base + RVA_SPAWN_ID_CLASS);
+    tSpawnIdTier idTier = (tSpawnIdTier)(g_base + RVA_SPAWN_ID_TIER);
+    int picked = ShipClassIndex(idClass(dataset, ids[pick]));
+    int result = (int)pick, resultClass = picked;
+
+    // The enemy players: unbalanced when one class holds >= 2 of them and at
+    // least half.
+    int enemy = 3 - team, total = 0, top = -1;
+    for (int c = 0; c < 5; ++c) {
+      total += g_humanClasses[enemy][c];
+      if (top < 0 || g_humanClasses[enemy][c] > g_humanClasses[enemy][top])
+        top = c;
+    }
+    int topN = top >= 0 ? g_humanClasses[enemy][top] : 0;
+    if (picked >= 0 && topN >= 2 && topN * 2 >= total) {
+      // The bot's own team, as the game counts it: players' classes and every
+      // other bot's current or last ship.
+      int own[5];
+      memcpy(own, g_humanClasses[team], sizeof own);
+      for (int i = 0; i < n && i < 512; ++i)
+        if (i != npc && list[(size_t)i * NPC_ENTRY_SIZE + 8] == team && g_botClass[i] >= 0)
+          ++own[g_botClass[i]];
+      int cap = *(int32_t *)(gm + OFF_GM_MAX_SPAWNS_PER_CLASS);
+      int64_t tier = idTier(dataset, ids[pick]);
+      bool already = picked == kCounters[top][0] || picked == kCounters[top][1];
+      for (int k = 0; k < 2 && !already; ++k) {
+        int want = kCounters[top][k];
+        if (cap > 0 && own[want] >= cap)
+          continue;
+        for (int j = 0; j < nid; ++j)
+          if (ShipClassIndex(idClass(dataset, ids[j])) == want && idTier(dataset, ids[j]) == tier) {
+            result = j, resultClass = want;
+            break;
+          }
+        if (resultClass == want)
+          break;
+      }
+      if (resultClass != picked)
+        Logf("bot class: team %d bot %d -- enemy players lean on %s (%d of %d): %s instead of %s (counter, same tier)",
+             team, npc, kClassName[top], topN, total, kClassName[resultClass], kClassName[picked]);
+    }
+    if (resultClass >= 0)
+      g_botClass[npc] = (int8_t)resultClass;
+    return (uint32_t)result;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("bot class: EXCEPTION 0x%08X; the game's pick stands", GetExceptionCode());
+  }
+  return pick;
+}
+
+// ---------------------------------------------------------------------------
+// Bots fly real players' fits (2026-12-14, operator: "let them just use the
+// skins and loadouts of other players with their officer briefings ... random
+// from all players, not the same as the players in the current match"; no
+// name changes).
+//
+// How a bot is fitted (verified in the exe 2026-12-14): the combat scene
+// manager's spawn (0x2693A0) calls 0x254B40(scene, shipId, ...,  pawn), which
+// finds the bot's FYNPCPawnDataEntry (0xD8 bytes; UYNPCPawnData +0x28
+// m_PawnsData, compared by m_shipId exactly as 0x2CF110 does) and copies its
+// weapons (+0x88/+0x90) onto the pawn's weapon component, its abilities and
+// officer perks (+0x28..+0x80, capped by tier: GetCappedByTierAbility) and its
+// vanity (+0x98..+0xD0: bridge, stern, hull, forecastle, emblem, paint,
+// pattern, decal) onto the pawn's vanity component and display info.
+//
+// So for the one call the entry's fields are swapped for a player's: mmogbrain
+// picks a random stored loadout of a line ship with the bot's EYShipClass and
+// tier from someone not in this match (/battle/botloadout), the host loads each
+// asset by path, and after the call the entry gets its own values back (other
+// bots share it). The hull stays the bot's. A slot is only replaced by an
+// asset of the same kind (a weapon class for a weapon slot, a mesh part whose
+// own m_shipType is the bot's class and whose m_meshType names the slot); a
+// missing or refused one keeps the game's value. Team Deathmatch and Turbo
+// TDM only.
+#define RVA_BOT_FIT_FROM_DATASET 0x254B40 // 0x254B40-0x254C4D (+ cold chunks), only caller 0x2693A0
+#define NPC_DATA_ENTRY_SIZE 0xD8
+typedef void(__fastcall *tBotFitFromDataset)(void *scene, uint64_t shipId, void *a3, void *a4, void *a5, void *pawn);
+static tBotFitFromDataset g_origBotFitFromDataset = nullptr;
+
+static bool ClassHasAncestorNamed(UObjectMin *cls, const char *needle) {
+  for (int depth = 0; cls && depth < 32 && IsReadable(cls, OFF_USTRUCT_SUPER + 8); ++depth) {
+    const char *n = NameText(cls->Name);
+    if (n && strstr(n, needle))
+      return true;
+    cls = *(UObjectMin **)((uint8_t *)cls + OFF_USTRUCT_SUPER);
+  }
+  return false;
+}
+
+// UObject's class: the root of UClass's own super chain.
+static UObjectMin *UObjectClass() {
+  static UObjectMin *s_cls = nullptr;
+  if (s_cls)
+    return s_cls;
+  UObjectMin *c = ResolveUClassClass();
+  for (int depth = 0; c && depth < 16 && IsReadable(c, OFF_USTRUCT_SUPER + 8); ++depth) {
+    UObjectMin *super = *(UObjectMin **)((uint8_t *)c + OFF_USTRUCT_SUPER);
+    if (!super)
+      break;
+    c = super;
+  }
+  return s_cls = c;
+}
+
+static UObjectMin *LoadByPath(UObjectMin *objectClass, const char *path) {
+  static wchar_t w[512];
+  if (!objectClass || !path || !*path || MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 512) <= 0)
+    return nullptr;
+  __try {
+    return (UObjectMin *)((tStaticLoadClass)(g_base + RVA_STATIC_LOAD_CLASS))(objectClass, nullptr, w, nullptr, 0,
+                                                                              nullptr, false);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return nullptr;
+  }
+}
+
+static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, void *a3, void *a4, void *a5, void *pawn) {
+  uint8_t saved[NPC_DATA_ENTRY_SIZE];
+  uint8_t *entry = nullptr;
+  __try {
+    uint8_t *scene = (uint8_t *)sceneArg;
+    uint8_t *gs = scene ? GameStateForPRI(scene) : nullptr;
+    int type = gs && IsReadable(gs + OFF_GS_GAME_MODE_TYPE, 1) ? gs[OFF_GS_GAME_MODE_TYPE] : -1;
+    uint8_t *dataset = scene && IsReadable(scene + 0x3D0, 8) ? *(uint8_t **)(scene + 0x3D0) : nullptr;
+    if ((type == YGMT_TDM || type == YGMT_TURBO_TDM) && dataset && IsReadable(dataset + 0x28, 0x10)) {
+      uint8_t *data = *(uint8_t **)(dataset + 0x28);
+      int count = *(int32_t *)(dataset + 0x30);
+      if (data && count > 0 && count < 4096 && IsReadable(data, (size_t)count * NPC_DATA_ENTRY_SIZE))
+        for (int i = 0; i < count; ++i)
+          if (*(uint64_t *)(data + (size_t)i * NPC_DATA_ENTRY_SIZE) == shipId) {
+            entry = data + (size_t)i * NPC_DATA_ENTRY_SIZE;
+            break;
+          }
+    }
+    if (entry) {
+      memcpy(saved, entry, sizeof saved);
+      int shipClass = entry[0x10];
+      int tier = (int)((tSpawnIdTier)(g_base + RVA_SPAWN_ID_TIER))(dataset, shipId);
+      // The bot's hull is a precast loadout (UYNPCPawnData +0x38
+      // m_shipClassLoadouts[i], the same index; 0x2D2D50 reads its tier from
+      // the default object's item id, vtable +0x1E8). Its id lets mmogbrain
+      // pick a loadout of the very same ship first.
+      int32_t precast = 0;
+      int index = (int)((entry - *(uint8_t **)(dataset + 0x28)) / NPC_DATA_ENTRY_SIZE);
+      if (IsReadable(dataset + 0x38, 0x10) && index < *(int32_t *)(dataset + 0x40)) {
+        uint8_t *cls = (*(uint8_t ***)(dataset + 0x38))[index];
+        uint8_t *cdo = cls && IsReadable(cls + OFF_UCLASS_DEFAULT_OBJECT, 8) ? *(uint8_t **)(cls + OFF_UCLASS_DEFAULT_OBJECT) : nullptr;
+        if (cdo && IsReadable(cdo, 8) && IsReadable(*(uint8_t **)cdo + 0x1E8, 8))
+          precast = ((int32_t(__fastcall *)(void *))(*(void ***)cdo)[0x1E8 / 8])(cdo);
+      }
+      char match[96] = "", path[200], body[8192];
+      MatchIDFromCommandLine(match, sizeof match);
+      _snprintf_s(path, sizeof path, _TRUNCATE, "/battle/botloadout?class=%d&tier=%d&precast=%d&match=%s", shipClass, tier,
+                  (int)precast, match);
+      const char *idName = NameText(*(FNameMin *)&shipId);
+      if (!HttpGetLoopback(path, body, sizeof body)) {
+        Logf("bot fit: %s (class %d, tier %d) -- no player loadout from mmogbrain; the bot's own fit", idName ? idName : "?",
+             shipClass, tier);
+        entry = nullptr;
+      } else {
+        UObjectMin *uclass = ResolveUClassClass(), *uobject = UObjectClass();
+        struct ClassSlot {
+          const char *key, *kind;
+          int off;
+        };
+        static const ClassSlot kSlots[] = {
+            {"weapon_primary", "Weapon", 0x88},     {"weapon_secondary", "Weapon", 0x90},
+            {"ability_primary", "Abilit", 0x28},    {"ability_secondary", "Abilit", 0x30},
+            {"ability_perimeter", "Abilit", 0x38},  {"ability_internal", "Abilit", 0x40},
+            {"perk_first", "Perk", 0x68},           {"perk_weapon", "Perk", 0x70},
+            {"perk_navigation", "Perk", 0x78},      {"perk_engineer", "Perk", 0x80},
+        };
+        char v[512], row[16] = "?";
+        FieldValue(body, "row", row, sizeof row);
+        int items = 0, itemsOffered = 0, skins = 0, skinsOffered = 0;
+        for (const ClassSlot &k : kSlots) {
+          if (!FieldValue(body, k.key, v, sizeof v))
+            continue;
+          ++itemsOffered;
+          UObjectMin *cls = LoadByPath(uclass, v);
+          if (cls && ClassHasAncestorNamed(cls, k.kind)) {
+            *(UObjectMin **)(entry + k.off) = cls;
+            ++items;
+          } else {
+            Logf("bot fit: %s %s=%s -- %s; the bot's own", idName ? idName : "?", k.key, v, cls ? "not that kind" : "did not load");
+          }
+        }
+        struct VanitySlot {
+          const char *key, *kind;
+          int off;
+        };
+        static const VanitySlot kVanity[] = {{"emblem", "YShipVanityEmblem", 0xB8},
+                                             {"paint", "YShipVanityPaint", 0xC0},
+                                             {"pattern", "YShipVanityPattern", 0xC8},
+                                             {"decal", "YShipVanityDecal", 0xD0}};
+        for (const VanitySlot &k : kVanity) {
+          if (!FieldValue(body, k.key, v, sizeof v))
+            continue;
+          ++skinsOffered;
+          UObjectMin *obj = LoadByPath(uobject, v);
+          if (obj && ClassChainContains(obj, k.kind)) {
+            *(UObjectMin **)(entry + k.off) = obj;
+            ++skins;
+          }
+        }
+        // Mesh parts (UYShipVanityMeshPart: +0x140 m_shipType, +0x141
+        // m_meshType 0 hull, 1 stern, 2 forecastle, 3 bridge).
+        static const int kMeshSlot[4] = {0xA8, 0xA0, 0xB0, 0x98};
+        for (const char *line = body; line && *line;) {
+          const char *end = strchr(line, '\n');
+          size_t len = end ? (size_t)(end - line) : strlen(line);
+          if (len > 5 && !strncmp(line, "mesh=", 5) && len - 5 < sizeof v) {
+            memcpy(v, line + 5, len - 5);
+            v[len - 5] = 0;
+            ++skinsOffered;
+            UObjectMin *obj = LoadByPath(uobject, v);
+            if (obj && ClassChainContains(obj, "YShipVanityMeshPart") && IsReadable((uint8_t *)obj + 0x140, 2)) {
+              int partClass = ((uint8_t *)obj)[0x140], partType = ((uint8_t *)obj)[0x141];
+              if (partClass == shipClass && partType >= 0 && partType < 4) {
+                *(UObjectMin **)(entry + kMeshSlot[partType]) = obj;
+                ++skins;
+              } else {
+                Logf("bot fit: %s mesh part %s is for class %d slot %d; not used", idName ? idName : "?", v, partClass, partType);
+              }
+            }
+          }
+          line = end ? end + 1 : nullptr;
+        }
+        char same[8] = "0";
+        FieldValue(body, "same_ship", same, sizeof same);
+        Logf("bot fit: %s (class %d, tier %d, precast %d) <- player loadout %s (%s): %d of %d items, %d of %d skin parts",
+             idName ? idName : "?", shipClass, tier, (int)precast, row, same[0] == '1' ? "same ship" : "same class and tier",
+             items, itemsOffered, skins, skinsOffered);
+      }
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("bot fit: EXCEPTION 0x%08X preparing a player loadout; the bot's own fit", GetExceptionCode());
+    if (entry)
+      memcpy(entry, saved, sizeof saved);
+    entry = nullptr;
+  }
+  g_origBotFitFromDataset(sceneArg, shipId, a3, a4, a5, pawn);
+  if (entry)
+    memcpy(entry, saved, sizeof saved);
+}
+
 static void InstallSwitchedHook(const char *what, uintptr_t rva, void *detour,
                                 void **orig) {
   void *target = (void *)(g_base + rva);
@@ -12321,6 +12893,12 @@ static DWORD WINAPI Startup(LPVOID) {
 
   // The game-mode timer carries the bots AND the per-second
   // team/name/bot-balance pass (PlayersTick).
+  InstallSwitchedHook("bot class choice (GetRandSpawnForNPC: counter an unbalanced enemy team)",
+                      RVA_GET_RAND_SPAWN_FOR_NPC, (void *)&HookGetRandSpawnForNpc,
+                      (void **)&g_origGetRandSpawnForNpc);
+  InstallSwitchedHook("bot fit (0x254B40: a random player's loadout and skin on each TDM bot)",
+                      RVA_BOT_FIT_FROM_DATASET, (void *)&HookBotFitFromDataset,
+                      (void **)&g_origBotFitFromDataset);
   InstallSwitchedHook("game-mode timer (bc ai, teams, names, bot balance)",
                       RVA_GAMEMODE_MP_TIMER, (void *)&HookGameModeTimer,
                       (void **)&g_origGameModeTimer);
