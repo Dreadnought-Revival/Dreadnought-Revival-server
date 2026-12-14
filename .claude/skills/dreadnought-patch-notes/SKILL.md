@@ -103,6 +103,27 @@ Same rules as the notes themselves (player words, no internals, no sensitive
 data, never invent); `Patch notes: none (internal)` for work players never
 see. Full rules: `CONTRIBUTING.md`, "The `Patch notes:` block".
 
+**The block is read by machine.** The Page repository's patch-notes workflow
+parses it and refuses a whole batch when one line does not fit: on
+2026-12-13 a bullet `- General: none for players (...)` made it drop that
+push's real notes. So it has exactly one of two forms, nothing in between:
+
+- nothing a player notices: the single line `Patch notes: none (internal)`,
+  with no bullets after it;
+- otherwise `Patch notes:` and one bullet per change, `- <Area>: <text>`,
+  `<Area>` exactly one of: Team Deathmatch, Team Elimination, Conquest,
+  Onslaught, Ceres Awakens, Proving Grounds, Havoc, Turbo TDM, Escalation,
+  All game modes, Launcher, Hangar, Market, Tech tree, Social, General.
+
+Never a bullet that says nothing changed ("none for players", "no change",
+"nothing for players": use the one-line form), never several areas in one
+prefix ("Team Deathmatch, Turbo TDM, Onslaught:" is three bullets), never
+`*` instead of `-`. Check before committing:
+
+```
+python3 scripts/check-patch-notes.py <message file>      # or --commit <rev>
+```
+
 ## Deliver
 
 Give the notes in the reply between `---` rules, ready to paste. Then offer
