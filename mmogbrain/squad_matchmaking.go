@@ -73,6 +73,16 @@ func (h *squadHub) enterSquadMatchmaking(playerPID string, payload []byte) []byt
 	if matchmaker.IsWildcardGameMode(gameMode) {
 		gameMode = matchmaker.DefaultGameMode
 	}
+	// Several modes ticked: "GameTypes" = "Onslaught TDM TER". Missing here
+	// until 2026-12-14 (the solo path got it 12-13): 4 squad requests were
+	// refused "invalid_gametype".
+	if isMultiModeRequest(gameMode) {
+		if m, listed := multiModeQueueChoice(currentMmogPlayerStateDB(), gameMode); m != "" {
+			logrus.WithFields(logrus.Fields{"player": pid, "squad": squadID, "requested": listed, "queue": m}).
+				Info("squad: several modes requested, queued for one")
+			gameMode = m
+		}
+	}
 	if !matchmaker.ValidGameMode(gameMode) {
 		return buildSquadEnterMatchmakingReply("invalid_gametype")
 	}

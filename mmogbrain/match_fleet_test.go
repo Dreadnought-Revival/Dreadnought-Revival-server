@@ -233,3 +233,21 @@ func TestBattlePlayerNamesTheMatchFleet(t *testing.T) {
 		t.Fatalf("unknown match: %q, want no fleet line", body)
 	}
 }
+
+// A squad leader who ticks several modes queues the squad for one of them,
+// like a solo player (multi_mode_queue.go); it was refused "invalid_gametype".
+func TestSquadQueueWithSeveralModes(t *testing.T) {
+	database := useTempMmogPlayerStateDB(t)
+	h, a, _ := formTestSquad(t)
+	mmogPlayerStateForPID(a)
+	req := protocol.AppendStringField(protocol.AppendInt32Field(nil, "FleetType", 1), "GameTypes", "Onslaught TDM TER")
+	if r := h.enterSquadMatchmaking(a, req); !squadField(r, "result", "ok") {
+		t.Fatalf("several modes: reply %q, want result=ok", r)
+	}
+	var n int
+	var mode string
+	_ = database.QueryRow(`SELECT COUNT(*), MAX(game_mode) FROM queue_entries WHERE status='waiting'`).Scan(&n, &mode)
+	if n != 2 || mode != "TDM" {
+		t.Fatalf("%d entries in %q, want the squad of 2 in TDM (named, nobody waiting elsewhere)", n, mode)
+	}
+}
