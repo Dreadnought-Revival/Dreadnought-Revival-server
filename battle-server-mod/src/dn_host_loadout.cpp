@@ -12181,21 +12181,34 @@ static void __fastcall HookAssignControllerRules(void *ctrlArg, void *clsArg) {
             AbilityFamily(ab && IsReadable(ab, sizeof(UObjectMin)) ? NameText(ab->Name) : nullptr, fam, sizeof fam);
             if (!fam[0])
               continue;
-            bool covered = false;
-            for (int i = 0; i < n && !covered; ++i) {
+            // Only modules our fit gave this bot. A rule must carry exactly
+            // the fitted class: the controller's own rule for the family is
+            // written for its own module's level (X_T1) and capping only
+            // lowers a level, so it never matches a player's X_T3 (2026-12-15
+            // 11:30, tier III bots: 800 warnings, 2-3 of 4 modules in use).
+            UObjectMin *fitCls = FitAbilityClass(fam);
+            if (!fitCls)
+              continue;
+            const uint8_t *tmpl = nullptr;
+            bool exact = false;
+            for (int i = 0; i < n && !exact; ++i) {
               UObjectMin *rc = *(UObjectMin **)(rules + (size_t)i * FIRE_RULE_SIZE + 0x10);
+              if (rc == fitCls || rc == ab) {
+                exact = true;
+                break;
+              }
               char rf[112];
               AbilityFamily(rc && IsReadable(rc, sizeof(UObjectMin)) ? NameText(rc->Name) : nullptr, rf, sizeof rf);
-              covered = rf[0] && !strcmp(rf, fam);
+              if (!tmpl && rf[0] && !strcmp(rf, fam))
+                tmpl = rules + (size_t)i * FIRE_RULE_SIZE; // the controller's own rule for this module: preferred
             }
-            if (covered)
+            if (exact)
               continue;
             const FireRuleEntry *lib = FireRuleFor(fam);
-            UObjectMin *fitCls = FitAbilityClass(fam);
-            if (!lib || !fitCls)
-              continue; // not a module our fit gave this bot
+            if (!tmpl && !lib)
+              continue;
             uint8_t *r = s_buf + (size_t)total * FIRE_RULE_SIZE;
-            memcpy(r, lib->rule, FIRE_RULE_SIZE);
+            memcpy(r, tmpl ? tmpl : lib->rule, FIRE_RULE_SIZE);
             *(UObjectMin **)(r + 0x10) = fitCls;
             ++total;
             static int s_logged = 0;
@@ -12223,6 +12236,37 @@ static void __fastcall HookAssignControllerRules(void *ctrlArg, void *clsArg) {
   g_origAssignControllerRules(ctrlArg, clsArg);
   if (swapped)
     memcpy(cdo + OFF_CTRL_FIRE_RULES, saved, 0x10);
+  // Diagnostic: a ship module the live (tier-capped) rules still miss.
+  __try {
+    static int s_missLogged = 0;
+    uint8_t *ctrl = (uint8_t *)ctrlArg;
+    if (s_missLogged < 40 && ctrl && IsReadable(ctrl + OFF_CTRL_FIRE_RULES, 0x20)) {
+      uint8_t *live = *(uint8_t **)(ctrl + OFF_CTRL_FIRE_RULES);
+      int nl = *(int32_t *)(ctrl + OFF_CTRL_FIRE_RULES + 8);
+      UObjectMin **ship = *(UObjectMin ***)(ctrl + OFF_CTRL_SHIP_ABILITIES);
+      int ns = *(int32_t *)(ctrl + OFF_CTRL_SHIP_ABILITIES + 8);
+      if (live && nl >= 0 && nl <= 64 && ship && ns > 0 && ns <= 16 && IsReadable(live, (size_t)nl * FIRE_RULE_SIZE) &&
+          IsReadable(ship, (size_t)ns * 8))
+        for (int k = 0; k < ns; ++k) {
+          bool found = false;
+          char fam[112], same[200] = "";
+          AbilityFamily(ship[k] ? NameText(ship[k]->Name) : nullptr, fam, sizeof fam);
+          for (int i = 0; i < nl && !found; ++i) {
+            UObjectMin *rc = *(UObjectMin **)(live + (size_t)i * FIRE_RULE_SIZE + 0x10);
+            found = rc == ship[k];
+            char rf[112];
+            AbilityFamily(rc && IsReadable(rc, sizeof(UObjectMin)) ? NameText(rc->Name) : nullptr, rf, sizeof rf);
+            if (!found && fam[0] && !strcmp(rf, fam))
+              _snprintf_s(same, sizeof same, _TRUNCATE, "%s", NameText(rc->Name));
+          }
+          if (!found && ship[k] && s_missLogged++ < 40)
+            Logf("ability rules: %s still has no rule for %s (live rule of that family: %s; ours: %s)",
+                 NameText(((UObjectMin *)clsArg)->Name), NameText(ship[k]->Name), same[0] ? same : "none",
+                 FitAbilityClass(fam) ? NameText(FitAbilityClass(fam)->Name) : "none");
+        }
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
 }
 
 static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, void *a3, void *a4, void *a5, void *pawn) {
