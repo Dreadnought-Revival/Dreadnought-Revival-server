@@ -1,0 +1,633 @@
+{
+ "rules": {
+  "AB": [
+   "/Game/Generic/AI/PVE/Destroy/Installations/PVEDestroy_EnergyDrainer_Ctrl.PVEDestroy_EnergyDrainer_Ctrl_C"
+  ],
+  "AB_AS_Int_AltFire_SpdDec_Ability_BP": [
+   "/Game/Generic/AI/Tutorial/AmbientShips/VH_TutAmb_CargoShip_Peaceful_Behavior_YAICtrl_BP.VH_TutAmb_CargoShip_Peaceful_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_AS_Int_Buff_AbInc_Ability_BP": [
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultMedium_Behavior_YAICtrl_BP.VH_STD_AssaultMedium_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_AS_Int_Buff_EnInc_Ability_BP": [
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultMedium_Behavior_YAICtrl_BP.VH_STD_AssaultMedium_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_AS_Int_Buff_PwrInc_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP.VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP_C"
+  ],
+  "AB_AS_Int_Buff_SpdInc_Ability_BP": [
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultLightRammer_Behavior_YAICtrl_BP.VH_STD_AssaultLightRammer_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultLightRammer_Parent_YAICtrl_BP.VH_STD_AssaultLightRammer_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultLightRammer_SkirmishShort_YAICtrl_BP.VH_STD_AssaultLightRammer_SkirmishShort_YAICtrl_BP_C"
+  ],
+  "AB_AS_Int_Warp_Ability": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP.VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_AS_Int_Warp_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AIHordeAssaultMedium_Parent_MissileBoat_Hard_YAICtrl_BP.VH_AIHordeAssaultMedium_Parent_MissileBoat_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP.VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeAssaultLight_Parent_Rammer_Hard_YAICtrl_BP.VH_AiHordeAssaultLight_Parent_Rammer_Hard_YAICtrl_BP_C"
+  ],
+  "AB_AS_Per_Pls_EnDec_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AIHordeAssaultMedium_Parent_MissileBoat_Hard_YAICtrl_BP.VH_AIHordeAssaultMedium_Parent_MissileBoat_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeAssaultLight_Parent_Standard_Easy_YAICtrl_BP.VH_AiHordeAssaultLight_Parent_Standard_Easy_YAICtrl_BP_C"
+  ],
+  "AB_AS_Per_Pls_FireInc_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP.VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP_C"
+  ],
+  "AB_AS_Per_Pls_Scr_BP": [
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultMedium_Behavior_YAICtrl_BP.VH_STD_AssaultMedium_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_AS_Per_Tur_DefL_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP.VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeAssaultLight_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeAssaultLight_Parent_Standard_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeAssaultHeavy_Parent_Goliath_Easy_YAICtrl_BP.VH_AiHordeAssaultHeavy_Parent_Goliath_Easy_YAICtrl_BP_C"
+  ],
+  "AB_AS_Per_Tur_Off_Ability_BP": [
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultLightRammer_Behavior_YAICtrl_BP.VH_STD_AssaultLightRammer_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_AS_Pri_Missile_Barrage_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AIHordeAssaultMedium_Parent_MissileBoat_Hard_YAICtrl_BP.VH_AIHordeAssaultMedium_Parent_MissileBoat_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP.VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeAssaultLight_Parent_Standard_Easy_YAICtrl_BP.VH_AiHordeAssaultLight_Parent_Standard_Easy_YAICtrl_BP_C"
+  ],
+  "AB_AS_Pri_Missile_Repeater_Abi_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP.VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeAssaultHeavy_Parent_Goliath_Easy_YAICtrl_BP.VH_AiHordeAssaultHeavy_Parent_Goliath_Easy_YAICtrl_BP_C"
+  ],
+  "AB_AS_Pri_Missile_Super_Ability_BP": [
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultMedium_Behavior_YAICtrl_BP.VH_STD_AssaultMedium_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_AS_Pri_Ram_AoEDmg_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeAssaultLight_Parent_Rammer_Hard_YAICtrl_BP.VH_AiHordeAssaultLight_Parent_Rammer_Hard_YAICtrl_BP_C"
+  ],
+  "AB_AS_Pri_Ram_Dmg_Ability_BP": [
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultLightRammer_Behavior_YAICtrl_BP.VH_STD_AssaultLightRammer_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultLightRammer_Parent_YAICtrl_BP.VH_STD_AssaultLightRammer_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultLightRammer_SkirmishShort_YAICtrl_BP.VH_STD_AssaultLightRammer_SkirmishShort_YAICtrl_BP_C"
+  ],
+  "AB_AS_Pri_Ram_Weaken_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeAssaultLight_Parent_Rammer_Hard_YAICtrl_BP.VH_AiHordeAssaultLight_Parent_Rammer_Hard_YAICtrl_BP_C"
+  ],
+  "AB_AS_Pri_Torpedo_Super_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP.VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP_C"
+  ],
+  "AB_AS_Pri_Torpedo_Swarm_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP.VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP_C"
+  ],
+  "AB_AS_Pri_Torpedo_Ultra_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP.VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP.VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeAssaultHeavy_Parent_Goliath_Easy_YAICtrl_BP.VH_AiHordeAssaultHeavy_Parent_Goliath_Easy_YAICtrl_BP_C"
+  ],
+  "AB_AS_Sec_MslL_Dmg_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeAssaultHeavy_Parent_Goliath_Easy_YAICtrl_BP.VH_AiHordeAssaultHeavy_Parent_Goliath_Easy_YAICtrl_BP_C"
+  ],
+  "AB_AS_Sec_Msl_AbiDec_Ability_BP": [
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultLightRammer_Behavior_YAICtrl_BP.VH_STD_AssaultLightRammer_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultLightRammer_Parent_YAICtrl_BP.VH_STD_AssaultLightRammer_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultLightRammer_SkirmishShort_YAICtrl_BP.VH_STD_AssaultLightRammer_SkirmishShort_YAICtrl_BP_C"
+  ],
+  "AB_AS_Sec_Msl_PwrDec_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP.VH_AIHordeAssaultMedium_Parent_WeaponBoost_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP.VH_AiHordeAssaultHeavy_Parent_Goliath_Hard_YAICtrl_BP_C"
+  ],
+  "AB_AS_Sec_TrpH_EnDec_Ability_BP": [
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultMedium_Behavior_YAICtrl_BP.VH_STD_AssaultMedium_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_AS_Sec_TrpM_Ability_BP": [
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP.VH_STD_AssaultHeavyGoliath_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Assault/VH_STD_AssaultMedium_Behavior_YAICtrl_BP.VH_STD_AssaultMedium_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_DN_Int_AltFire_ArDec_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtMedium_Behavior_ArmorBreaker_Hard_YAICtrl_B.VH_AiHordeDreadnoughtMedium_Behavior_ArmorBreaker_Hard_YAICtrl_B_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtMedium_Parent_ArmorBreaker_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtMedium_Parent_ArmorBreaker_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtMedium_Parent_BunBunBoss_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtMedium_Parent_BunBunBoss_Hard_YAICtrl_BP_C"
+  ],
+  "AB_DN_Int_Buff_ArInc_Ability_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadHeavyNuker_Behavior_YAICtrl_BP.VH_STD_DreadHeavyNuker_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadHeavyNuker_Parent_YAICtrl_BP.VH_STD_DreadHeavyNuker_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/TM/Dread/VH_TM_DreadHeavyNuker_Parent_YAICtrl_BP.VH_TM_DreadHeavyNuker_Parent_YAICtrl_BP_C"
+  ],
+  "AB_DN_Int_Mov_Afterburner_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtLight_Behavior_Broadside_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtLight_Behavior_Broadside_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtLight_Parent_Broadside_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtLight_Parent_Broadside_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_HordeTitanCarrier_Parent_PanC_YAICtrl_BP.VH_HordeTitanCarrier_Parent_PanC_YAICtrl_BP_C"
+  ],
+  "AB_DN_Int_Warp_Ability": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Behavior_YAICtrl_BP.VH_STD_DreadLightRocket_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Onslaught/Targets/VH_ONS_AITargetH_Parent_YAICtrl_BP.VH_ONS_AITargetH_Parent_YAICtrl_BP_C"
+  ],
+  "AB_DN_Int_Warp_Ability_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Behavior_YAICtrl_BP.VH_STD_DreadLightRocket_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Parent_YAICtrl_BP.VH_STD_DreadLightRocket_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP.VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_DN_Per_Pls_SpdDec_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadHeavyNuker_Behavior_YAICtrl_BP.VH_STD_DreadHeavyNuker_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadHeavyNuker_Parent_YAICtrl_BP.VH_STD_DreadHeavyNuker_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Behavior_YAICtrl_BP.VH_STD_DreadLightRocket_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_DN_Per_Tur_Def_Ability_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP.VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadMediumStandard_Parent_YAICtrl_BP.VH_STD_DreadMediumStandard_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Destroy/Installations/PVEDestroy_Turret_Ctrl.PVEDestroy_Turret_Ctrl_C"
+  ],
+  "AB_DN_Per_Tur_OffH_Ability_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Behavior_YAICtrl_BP.VH_STD_DreadLightRocket_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Parent_YAICtrl_BP.VH_STD_DreadLightRocket_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP.VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_DN_Per_Tur_OffM_Ability_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Behavior_YAICtrl_BP.VH_STD_DreadLightRocket_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Parent_YAICtrl_BP.VH_STD_DreadLightRocket_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP.VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_DN_Per_Turret_Phys_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtLight_Behavior_Broadside_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtLight_Behavior_Broadside_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtLight_Parent_Broadside_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtLight_Parent_Broadside_Hard_YAICtrl_BP_C"
+  ],
+  "AB_DN_Pri_BS_MG_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtLight_Behavior_Broadside_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtLight_Behavior_Broadside_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtLight_Parent_Broadside_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtLight_Parent_Broadside_Hard_YAICtrl_BP_C"
+  ],
+  "AB_DN_Pri_BS_Plasma_Ability_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Behavior_YAICtrl_BP.VH_STD_DreadLightRocket_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Parent_YAICtrl_BP.VH_STD_DreadLightRocket_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP.VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_DN_Pri_BS_Scatter_Ability_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Behavior_YAICtrl_BP.VH_STD_DreadLightRocket_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Parent_YAICtrl_BP.VH_STD_DreadLightRocket_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/TM/Dread/VH_TM_DreadLightRocket_Parent_YAICtrl_BP.VH_TM_DreadLightRocket_Parent_YAICtrl_BP_C"
+  ],
+  "AB_DN_Pri_Jet_Bomber_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtMedium_Parent_Carrier_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtMedium_Parent_Carrier_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_HordeTitanCarrier_Parent_PanC_YAICtrl_BP.VH_HordeTitanCarrier_Parent_PanC_YAICtrl_BP_C",
+   "/Game/Generic/AI/Onslaught/Targets/VH_ONS_AITargetH_Behavior_YAICtrl_BP.VH_ONS_AITargetH_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_DN_Pri_Jet_Fighter_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtHeavy_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtHeavy_Parent_Standard_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtMedium_Parent_BunBunBoss_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtMedium_Parent_BunBunBoss_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtMedium_Parent_Carrier_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtMedium_Parent_Carrier_Hard_YAICtrl_BP_C"
+  ],
+  "AB_DN_Pri_Jet_Interceptor_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtHeavy_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtHeavy_Parent_Standard_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtMedium_Parent_BunBunBoss_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtMedium_Parent_BunBunBoss_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtMedium_Parent_Carrier_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtMedium_Parent_Carrier_Hard_YAICtrl_BP_C"
+  ],
+  "AB_DN_Pri_WarpM_Dmg_Ability_BP": [
+   "/Game/Generic/AI/AITypes/Dread/AiType_Nuker/VH_AiTypeNukerDread_Parent_YAICtrl_BP.VH_AiTypeNukerDread_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/AITypes/Dread/AiType_Nuker/VH_AiTypeNukerDread_UnderFire_YAICtrl_BP.VH_AiTypeNukerDread_UnderFire_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtHeavy_Parent_ArmoredNuker_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtHeavy_Parent_ArmoredNuker_Hard_YAICtrl_BP_C"
+  ],
+  "AB_DN_Pri_WarpM_Swarm_Ability_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadHeavyNuker_Behavior_YAICtrl_BP.VH_STD_DreadHeavyNuker_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadHeavyNuker_Parent_YAICtrl_BP.VH_STD_DreadHeavyNuker_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/TM/Dread/VH_TM_DreadHeavyNuker_Parent_YAICtrl_BP.VH_TM_DreadHeavyNuker_Parent_YAICtrl_BP_C"
+  ],
+  "AB_DN_Pri_WarpM_Weaken_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtHeavy_Parent_ArmoredNuker_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtHeavy_Parent_ArmoredNuker_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtHeavy_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtHeavy_Parent_Standard_Hard_YAICtrl_BP_C"
+  ],
+  "AB_DN_Sec_MslH_Dmg_Ability_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Behavior_YAICtrl_BP.VH_STD_DreadLightRocket_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Parent_YAICtrl_BP.VH_STD_DreadLightRocket_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP.VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_DN_Sec_MslL_Dmg_Ability_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadHeavyNuker_Behavior_YAICtrl_BP.VH_STD_DreadHeavyNuker_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadHeavyNuker_Parent_YAICtrl_BP.VH_STD_DreadHeavyNuker_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/TM/Dread/VH_TM_DreadHeavyNuker_Parent_YAICtrl_BP.VH_TM_DreadHeavyNuker_Parent_YAICtrl_BP_C"
+  ],
+  "AB_DN_Sec_MslM_Dmg_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtHeavy_Parent_Rocket_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtHeavy_Parent_Rocket_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtMedium_Parent_BunBunBoss_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtMedium_Parent_BunBunBoss_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtMedium_Parent_Carrier_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtMedium_Parent_Carrier_Hard_YAICtrl_BP_C"
+  ],
+  "AB_DN_Sec_TrpH_Dmg_Ability_BP": [
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Behavior_YAICtrl_BP.VH_STD_DreadLightRocket_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadLightRocket_Parent_YAICtrl_BP.VH_STD_DreadLightRocket_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Dread/VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP.VH_STD_DreadMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_DN_Sec_TrpM_Dmg_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtLight_Behavior_Broadside_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtLight_Behavior_Broadside_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtLight_Parent_Broadside_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtLight_Parent_Broadside_Hard_YAICtrl_BP_C"
+  ],
+  "AB_PVEDestroy_Turret_Missiles_Ability": [
+   "/Game/Generic/AI/PVE/Destroy/Installations/PVEDestroy_Turret_Ctrl.PVEDestroy_Turret_Ctrl_C"
+  ],
+  "AB_Pri_TrainingMissileSwarm_Dmg_Ability_BP_Child": [
+   "/Game/Generic/AI/Tutorial/TrainingDrone/VH_TrainingDrone_NoAbilities_AICtrl_BP.VH_TrainingDrone_NoAbilities_AICtrl_BP_C"
+  ],
+  "AB_SC_Int_AltFire_AbiDec_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutLight_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeScoutLight_Parent_Standard_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SC_Int_AltFire_SpeedDec_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutLight_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeScoutLight_Parent_Standard_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SC_Int_HPinc_Ability_BP": [
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutHeavyAmbush_LongCurves_YAICtrl_BP.VH_TDM_ScoutHeavyAmbush_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutHeavyAmbush_LongRangeApproach_YAICtrl_BP.VH_TDM_ScoutHeavyAmbush_LongRangeApproach_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutMediumFetch_LongCurves_YAICtrl_BP.VH_TDM_ScoutMediumFetch_LongCurves_YAICtrl_BP_C"
+  ],
+  "AB_SC_Int_Mov_Fwd_Ability_BP": [
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutLightStandard_LongCurves_YAICtrl_BP.VH_TDM_ScoutLightStandard_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutLightStandard_Behavior_YAICtrl_BP.VH_STD_ScoutLightStandard_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutLightStandard_Escort_YAICtrl_BP.VH_STD_ScoutLightStandard_Escort_YAICtrl_BP_C"
+  ],
+  "AB_SC_Int_Mov_Turn180_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP.VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SC_Per_Pls_AbiDec_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP.VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutLight_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeScoutLight_Parent_Standard_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeScoutHeavy_Parent_Ambusher_Easy_YAICtrl_BP.VH_AiHordeScoutHeavy_Parent_Ambusher_Easy_YAICtrl_BP_C"
+  ],
+  "AB_SC_Per_Pls_Def_BP": [
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutLightStandard_LongCurves_YAICtrl_BP.VH_TDM_ScoutLightStandard_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutMediumFetch_LongCurves_YAICtrl_BP.VH_TDM_ScoutMediumFetch_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutLightStandard_Behavior_YAICtrl_BP.VH_STD_ScoutLightStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SC_Per_Pls_Dmg_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP.VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutLight_Parent_Aggressive_Hard_YAICtrl_BP.VH_AiHordeScoutLight_Parent_Aggressive_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutLight_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeScoutLight_Parent_Standard_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SC_Per_Tur_DefL_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutMedium_Parent_Fetch_Hard_YAICtrl_BP.VH_AiHordeScoutMedium_Parent_Fetch_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeScoutHeavy_Parent_Ambusher_Easy_YAICtrl_BP.VH_AiHordeScoutHeavy_Parent_Ambusher_Easy_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeScoutLight_Parent_Aggressive_Easy_YAICtrl_BP.VH_AiHordeScoutLight_Parent_Aggressive_Easy_YAICtrl_BP_C"
+  ],
+  "AB_SC_Per_Tur_Off_Ability_BP": [
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutHeavyAmbush_LongCurves_YAICtrl_BP.VH_TDM_ScoutHeavyAmbush_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutHeavyAmbush_LongRangeApproach_YAICtrl_BP.VH_TDM_ScoutHeavyAmbush_LongRangeApproach_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutHeavyAmbush_Behavior_YAICtrl_BP.VH_STD_ScoutHeavyAmbush_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SC_Pri_Blink_Ability_BP": [
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutLightStandard_LongCurves_YAICtrl_BP.VH_TDM_ScoutLightStandard_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutMediumFetch_LongCurves_YAICtrl_BP.VH_TDM_ScoutMediumFetch_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutLightStandard_Behavior_YAICtrl_BP.VH_STD_ScoutLightStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SC_Pri_Blink_Dmg_Ability_BP": [
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutMediumFetch_Behavior_YAICtrl_BP.VH_STD_ScoutMediumFetch_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP.VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SC_Pri_Blink_Target_Ability_BP": [
+   "/Game/Generic/AI/PVE/Escort/Difficult/VH_AiEscortScoutLight_Parent_Assassin_Hard_YAICtrl_BP.VH_AiEscortScoutLight_Parent_Assassin_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SC_Pri_CloakH_Ability_BP": [
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutHeavyAmbush_LongCurves_YAICtrl_BP.VH_TDM_ScoutHeavyAmbush_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutHeavyAmbush_LongRangeApproach_YAICtrl_BP.VH_TDM_ScoutHeavyAmbush_LongRangeApproach_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutHeavyAmbush_Behavior_YAICtrl_BP.VH_STD_ScoutHeavyAmbush_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SC_Pri_CloakL_Ability_BP": [
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutHeavyAmbush_LongCurves_YAICtrl_BP.VH_TDM_ScoutHeavyAmbush_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutHeavyAmbush_LongRangeApproach_YAICtrl_BP.VH_TDM_ScoutHeavyAmbush_LongRangeApproach_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutHeavyAmbush_Behavior_YAICtrl_BP.VH_STD_ScoutHeavyAmbush_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SC_Pri_CloakM_Ability_BP": [
+   "/Game/Generic/AI/PVE/Escort/Difficult/VH_AiEscortScoutLight_Parent_Assassin_Hard_YAICtrl_BP.VH_AiEscortScoutLight_Parent_Assassin_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP.VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SC_Pri_Focus_Movement_Ability_BP": [
+   "/Game/Generic/AI/TM/Scout/VH_TM_ScoutMediumFetch_Parent_YAICtrl_BP.VH_TM_ScoutMediumFetch_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutMedium_Parent_Fetch_Hard_YAICtrl_BP.VH_AiHordeScoutMedium_Parent_Fetch_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeScoutHeavy_Parent_Ambusher_Easy_YAICtrl_BP.VH_AiHordeScoutHeavy_Parent_Ambusher_Easy_YAICtrl_BP_C"
+  ],
+  "AB_SC_Pri_Focus_Weapon_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutMedium_Parent_Fetch_Hard_YAICtrl_BP.VH_AiHordeScoutMedium_Parent_Fetch_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SC_Sec_Mine_Dmg_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP.VH_AiHordeScoutHeavy_Parent_Ambusher_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SC_Sec_TrpH_Dmg_Ability_BP": [
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutHeavyAmbush_LongCurves_YAICtrl_BP.VH_TDM_ScoutHeavyAmbush_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutHeavyAmbush_LongRangeApproach_YAICtrl_BP.VH_TDM_ScoutHeavyAmbush_LongRangeApproach_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutMediumFetch_LongCurves_YAICtrl_BP.VH_TDM_ScoutMediumFetch_LongCurves_YAICtrl_BP_C"
+  ],
+  "AB_SC_Sec_TrpH_EnDec_Ability_BP": [
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutLightStandard_LongCurves_YAICtrl_BP.VH_TDM_ScoutLightStandard_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutLightStandard_Behavior_YAICtrl_BP.VH_STD_ScoutLightStandard_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutLightStandard_Escort_YAICtrl_BP.VH_STD_ScoutLightStandard_Escort_YAICtrl_BP_C"
+  ],
+  "AB_SC_Sec_TrpH_PwrDec_Ability_BP": [
+   "/Game/Generic/AI/TDM/Scout/VH_TDM_ScoutMediumFetch_LongCurves_YAICtrl_BP.VH_TDM_ScoutMediumFetch_LongCurves_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutMediumFetch_Behavior_YAICtrl_BP.VH_STD_ScoutMediumFetch_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Scout/VH_STD_ScoutMediumFetch_Parent_YAICtrl_BP.VH_STD_ScoutMediumFetch_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SC_Sec_TrpL_Dmg_Ability_BP": [
+   "/Game/Generic/AI/TM/Scout/VH_TM_ScoutMediumFetch_Parent_YAICtrl_BP.VH_TM_ScoutMediumFetch_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeScoutMedium_Parent_Fetch_Hard_YAICtrl_BP.VH_AiHordeScoutMedium_Parent_Fetch_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeScoutHeavy_Parent_Ambusher_Easy_YAICtrl_BP.VH_AiHordeScoutHeavy_Parent_Ambusher_Easy_YAICtrl_BP_C"
+  ],
+  "AB_SN_Int_Buff_ArInc_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP.VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperMedium_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeSniperMedium_Parent_Standard_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SN_Int_Cloak_Move_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP.VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperMedium_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeSniperMedium_Parent_Standard_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeSniperHeavy_Parent_Fixed_Easy_YAICtrl_BP.VH_AiHordeSniperHeavy_Parent_Fixed_Easy_YAICtrl_BP_C"
+  ],
+  "AB_SN_Int_Cloak_Static_Ability_BP": [
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP.VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP.VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Parent_YAICtrl_BP.VH_STD_SniperHeavyFixed_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SN_Int_Mov_Down_Ability_BP": [
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperLightHunter_Flee_YAICtrl_BP.VH_TDM_SniperLightHunter_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP.VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP.VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SN_Int_Mov_Side_Ability_BP": [
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperLightHunter_Flee_YAICtrl_BP.VH_TDM_SniperLightHunter_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperLightHunter_Behavior_YAICtrl_BP.VH_STD_SniperLightHunter_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperLightHunter_Parent_YAICtrl_BP.VH_STD_SniperLightHunter_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SN_Per_Pls_Def_BP": [
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP.VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP.VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Parent_YAICtrl_BP.VH_STD_SniperHeavyFixed_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SN_Per_Tur_DefL_Ability_BP": [
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperLightHunter_Flee_YAICtrl_BP.VH_TDM_SniperLightHunter_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP.VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP.VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SN_Per_Tur_Off_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP.VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperMedium_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeSniperMedium_Parent_Standard_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SN_Pri_Catapult_Dmg_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP.VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperLight_Parent_Hunter_Hard_YAICtrl_BP.VH_AiHordeSniperLight_Parent_Hunter_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperMedium_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeSniperMedium_Parent_Standard_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SN_Pri_Catapult_Turret_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP.VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SN_Pri_FireMode_Rapid_Ability_BP": [
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperLightHunter_Flee_YAICtrl_BP.VH_TDM_SniperLightHunter_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP.VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP.VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SN_Pri_Firemode_Artillery_Ability_BP": [
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperLightHunter_Flee_YAICtrl_BP.VH_TDM_SniperLightHunter_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP.VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP.VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SN_Sec_Mine_SpeedDec_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP.VH_AiHordeSniperHeavy_Parent_Fixed_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSniperMedium_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeSniperMedium_Parent_Standard_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SN_Sec_MslL_Dmg_Ability_BP": [
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperLightHunter_Flee_YAICtrl_BP.VH_TDM_SniperLightHunter_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperLightHunter_Behavior_YAICtrl_BP.VH_STD_SniperLightHunter_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperLightHunter_Parent_YAICtrl_BP.VH_STD_SniperLightHunter_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SN_Sec_Msl_EnDec_Ability_BP": [
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP.VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP.VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Parent_YAICtrl_BP.VH_STD_SniperHeavyFixed_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SN_Sec_Msl_SpdDec_Ability_BP": [
+   "/Game/Generic/AI/TDM/Sniper/VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP.VH_TDM_SniperMediumStandard_Flee_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP.VH_STD_SniperHeavyFixed_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Sniper/VH_STD_SniperHeavyFixed_Parent_YAICtrl_BP.VH_STD_SniperHeavyFixed_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SU_Int_Buff_EnInc_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportHeavy_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeSupportHeavy_Parent_Standard_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SU_Int_HPinc_Ability_BP": [
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportLightTurret_Behavior_YAICtrl_BP.VH_STD_SupportLightTurret_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportLightTurret_Parent_YAICtrl_BP.VH_STD_SupportLightTurret_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP.VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SU_Int_Warp_Trg_Ability_BP": [
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportHeavyJumpHealer_Behavior_YAICtrl_BP.VH_STD_SupportHeavyJumpHealer_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportHeavyJumpHealer_Parent_YAICtrl_BP.VH_STD_SupportHeavyJumpHealer_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/TM/Support/VH_TM_SupportHeavyJumpHealer_Parent_YAICtrl_BP.VH_TM_SupportHeavyJumpHealer_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SU_Per_Pls_AbiInc_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportHeavy_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeSupportHeavy_Parent_Standard_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportLight_Parent_StasisBeam_Hard_YAICtrl_BP.VH_AiHordeSupportLight_Parent_StasisBeam_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeSupportLight_Parent_Turret_Easy_YAICtrl_BP.VH_AiHordeSupportLight_Parent_Turret_Easy_YAICtrl_BP_C"
+  ],
+  "AB_SU_Per_Pls_Cloak_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportHeavy_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeSupportHeavy_Parent_Standard_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SU_Per_Pls_Dmg_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportHeavy_Parent_JumpHealer_Hard_YAICtrl_BP.VH_AiHordeSupportHeavy_Parent_JumpHealer_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportLight_Parent_StasisBeam_Hard_YAICtrl_BP.VH_AiHordeSupportLight_Parent_StasisBeam_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportMedium_Parent_JumpHealer_Hard_YAICtrl_BP.VH_AiHordeSupportMedium_Parent_JumpHealer_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SU_Per_Tur_DefL_Ability_BP": [
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportHeavyJumpHealer_Behavior_YAICtrl_BP.VH_STD_SupportHeavyJumpHealer_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportHeavyJumpHealer_Parent_YAICtrl_BP.VH_STD_SupportHeavyJumpHealer_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP.VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SU_Per_Tur_HPInc_Ability_BP": [
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportLightTurret_Behavior_YAICtrl_BP.VH_STD_SupportLightTurret_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportLightTurret_Parent_YAICtrl_BP.VH_STD_SupportLightTurret_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP.VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SU_Pri_BeamAmp_Dmg_Ability_BP": [
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP.VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportMediumStandard_Parent_YAICtrl_BP.VH_STD_SupportMediumStandard_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/TM/Support/VH_TM_SupportMediumStandard_Parent_YAICtrl_BP.VH_TM_SupportMediumStandard_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SU_Pri_BeamAmp_SpdDec_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportLight_Parent_StasisBeam_Hard_YAICtrl_BP.VH_AiHordeSupportLight_Parent_StasisBeam_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SU_Pri_BeamAmp_Weaken_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportLight_Parent_StasisBeam_Hard_YAICtrl_BP.VH_AiHordeSupportLight_Parent_StasisBeam_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SU_Pri_Drone_HealEsc_Ability_BP": [
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportHeavyJumpHealer_Behavior_YAICtrl_BP.VH_STD_SupportHeavyJumpHealer_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportHeavyJumpHealer_Parent_YAICtrl_BP.VH_STD_SupportHeavyJumpHealer_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/TM/Support/VH_TM_SupportHeavyJumpHealer_Parent_YAICtrl_BP.VH_TM_SupportHeavyJumpHealer_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SU_Pri_TurretH_Ability_BP": [
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportLightTurret_Behavior_YAICtrl_BP.VH_STD_SupportLightTurret_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportLightTurret_Parent_YAICtrl_BP.VH_STD_SupportLightTurret_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/TM/Support/VH_TM_SupportLightTurret_Parent_YAICtrl_BP.VH_TM_SupportLightTurret_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SU_Pri_TurretL_Ability_BP": [
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportLightTurret_Behavior_YAICtrl_BP.VH_STD_SupportLightTurret_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportLightTurret_Parent_YAICtrl_BP.VH_STD_SupportLightTurret_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/TM/Support/VH_TM_SupportLightTurret_Parent_YAICtrl_BP.VH_TM_SupportLightTurret_Parent_YAICtrl_BP_C"
+  ],
+  "AB_SU_Sec_Depl_HPInc_Ability_BP": [
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportHeavyJumpHealer_Behavior_YAICtrl_BP.VH_STD_SupportHeavyJumpHealer_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportHeavyJumpHealer_Parent_YAICtrl_BP.VH_STD_SupportHeavyJumpHealer_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP.VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SU_Sec_Mine_EnDEc_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportLight_Parent_StasisBeam_Hard_YAICtrl_BP.VH_AiHordeSupportLight_Parent_StasisBeam_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportLight_Parent_Turret_Hard_YAICtrl_BP.VH_AiHordeSupportLight_Parent_Turret_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SU_Sec_MslL_Dmg_Ability_BP": [
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportLightTurret_Behavior_YAICtrl_BP.VH_STD_SupportLightTurret_Behavior_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportLightTurret_Parent_YAICtrl_BP.VH_STD_SupportLightTurret_Parent_YAICtrl_BP_C",
+   "/Game/Generic/AI/Standard/Support/VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP.VH_STD_SupportMediumStandard_Behavior_YAICtrl_BP_C"
+  ],
+  "AB_SU_Sec_Msl_ArInc_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportHeavy_Parent_Standard_Hard_YAICtrl_BP.VH_AiHordeSupportHeavy_Parent_Standard_Hard_YAICtrl_BP_C"
+  ],
+  "AB_SU_Sec_Msl_EnInc_Ability_BP": [
+   "/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeSupportLight_Parent_Turret_Hard_YAICtrl_BP.VH_AiHordeSupportLight_Parent_Turret_Hard_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeSupportLight_Parent_Turret_Easy_YAICtrl_BP.VH_AiHordeSupportLight_Parent_Turret_Easy_YAICtrl_BP_C",
+   "/Game/Generic/AI/PVE/Horde/Easy/VH_AiHordeSupportMedium_Parent_Turret_Easy_YAICtrl_BP.VH_AiHordeSupportMedium_Parent_Turret_Easy_YAICtrl_BP_C"
+  ]
+ },
+ "similar": {
+  "AB_AS_Int_AltFire_SpdDec_Weapon_BP": "AB_AS_Int_AltFire_SpdDec_Ability_BP",
+  "AB_AS_Int_Mov_Side_Ability_BP": "AB_SN_Int_Mov_Side_Ability_BP",
+  "AB_AS_Per_Tur_DefH_Ability_BP": "AB_AS_Per_Tur_Off_Ability_BP",
+  "AB_AS_Per_Tur_DefH_weapon01_BP": "AB_AS_Per_Tur_Off_Ability_BP",
+  "AB_AS_Per_Tur_DefL_weapon01_BP": "AB_AS_Per_Tur_DefL_Ability_BP",
+  "AB_AS_Per_Tur_Off_weapon01_BP": "AB_AS_Per_Tur_Off_Ability_BP",
+  "AB_AS_Pri_Missile_Barrage_Weapon_BP": "AB_AS_Pri_Missile_Barrage_Ability_BP",
+  "AB_AS_Pri_Missile_Repeater_TurretWeapon_BP": "AB_AS_Pri_Missile_Repeater_Abi_BP",
+  "AB_AS_Pri_Missile_Repeater_Weapon_BP": "AB_AS_Pri_Missile_Repeater_Abi_BP",
+  "AB_AS_Pri_Missile_Super_Weapon_BP": "AB_AS_Pri_Missile_Super_Ability_BP",
+  "AB_AS_Pri_Torpedo_Super_Weapon_BP": "AB_AS_Pri_Torpedo_Super_Ability_BP",
+  "AB_AS_Pri_Torpedo_Swarm_Weapon01_BP": "AB_AS_Pri_Torpedo_Swarm_Ability_BP",
+  "AB_AS_Pri_Torpedo_Swarm_Weapon02_BP": "AB_AS_Pri_Torpedo_Swarm_Ability_BP",
+  "AB_AS_Pri_Torpedo_Ultra_Weapon_BP": "AB_AS_Pri_Torpedo_Ultra_Ability_BP",
+  "AB_AS_Sec_MslL_L_Dmg_Weapon_BP": "AB_AS_Sec_Msl_PwrDec_Ability_BP",
+  "AB_AS_Sec_Msl_AbiDec_Weapon_BP": "AB_AS_Sec_Msl_AbiDec_Ability_BP",
+  "AB_AS_Sec_Msl_PwrDec_Weapon_BP": "AB_AS_Sec_Msl_PwrDec_Ability_BP",
+  "AB_AS_Sec_Msl_PwrInc_Ability_BP": "AB_AS_Sec_Msl_PwrDec_Ability_BP",
+  "AB_AS_Sec_Msl_PwrInc_Weapon_BP": "AB_AS_Sec_Msl_PwrDec_Ability_BP",
+  "AB_AS_Sec_TrpH_EnDec_Weapon_BP": "AB_AS_Sec_TrpH_EnDec_Ability_BP",
+  "AB_AS_Sec_TrpM_Weapon01_BP": "AB_AS_Sec_TrpM_Ability_BP",
+  "AB_AS_Sec_TrpM_Weapon02_BP": "AB_AS_Sec_TrpM_Ability_BP",
+  "AB_DN_Int_AltFire_ArDec_Weapon_BP": "AB_DN_Int_AltFire_ArDec_Ability_BP",
+  "AB_DN_Int_Buff_HPInc_Ability_BP": "AB_DN_Int_Buff_ArInc_Ability_BP",
+  "AB_DN_Int_Buff_PwrInc_Ability_BP": "AB_DN_Int_Buff_ArInc_Ability_BP",
+  "AB_DN_Per_Pls_ArInc_BP": "AB_DN_Per_Pls_SpdDec_BP",
+  "AB_DN_Per_Tur_Def_weapon01_BP": "AB_DN_Per_Tur_Def_Ability_BP",
+  "AB_DN_Per_Tur_OffH_weapon_BP": "AB_DN_Per_Tur_OffH_Ability_BP",
+  "AB_DN_Per_Tur_OffM_weapon_BP": "AB_DN_Per_Tur_OffM_Ability_BP",
+  "AB_DN_Per_Turret_Phys_weapon01_BP": "AB_DN_Per_Turret_Phys_Ability_BP",
+  "AB_DN_Pri_BS_MG_Weapon_BP": "AB_DN_Pri_BS_MG_Ability_BP",
+  "AB_DN_Pri_BS_Plasma_Weapon_BP": "AB_DN_Pri_BS_Plasma_Ability_BP",
+  "AB_DN_Pri_BS_Scatter_Weapon_BP": "AB_DN_Pri_BS_Scatter_Ability_BP",
+  "AB_DN_Pri_Jet_Bomber_weapon_BP": "AB_DN_Pri_Jet_Bomber_Ability_BP",
+  "AB_DN_Pri_Jet_Fighter_weapon_BP": "AB_DN_Pri_Jet_Fighter_Ability_BP",
+  "AB_DN_Pri_Jet_Interceptor_weapon_BP": "AB_DN_Pri_Jet_Interceptor_Ability_BP",
+  "AB_DN_Pri_WarpM_Dmg_Weapon_BP": "AB_DN_Pri_WarpM_Dmg_Ability_BP",
+  "AB_DN_Pri_WarpM_Swarm_Weap_L_BP": "AB_DN_Pri_WarpM_Swarm_Ability_BP",
+  "AB_DN_Pri_WarpM_Swarm_Weap_R_BP": "AB_DN_Pri_WarpM_Swarm_Ability_BP",
+  "AB_DN_Pri_WarpM_Weaken_Weap_BP": "AB_DN_Pri_WarpM_Weaken_Ability_BP",
+  "AB_DN_Sec_MslH_Dmg_Weapon_BP": "AB_DN_Sec_MslM_Dmg_Ability_BP",
+  "AB_DN_Sec_MslH_R_Dmg_Weapon_BP": "AB_DN_Sec_MslM_Dmg_Ability_BP",
+  "AB_DN_Sec_MslL_L_Dmg_Weapon_BP": "AB_DN_Sec_MslM_Dmg_Ability_BP",
+  "AB_DN_Sec_MslL_R_Dmg_Weapon_BP": "AB_DN_Sec_MslM_Dmg_Ability_BP",
+  "AB_DN_Sec_MslM_Dmg_Weapon_L_BP": "AB_DN_Sec_MslM_Dmg_Ability_BP",
+  "AB_DN_Sec_MslM_Dmg_Weapon_R_BP": "AB_DN_Sec_MslM_Dmg_Ability_BP",
+  "AB_DN_Sec_TrpH_Dmg_Weapon_BP": "AB_DN_Sec_TrpM_Dmg_Ability_BP",
+  "AB_DN_Sec_TrpM_Dmg_Weapon_BP": "AB_DN_Sec_TrpM_Dmg_Ability_BP",
+  "AB_DN_Sec_TurretH_Ability_BP": "AB_DN_Per_Turret_Phys_Ability_BP",
+  "AB_DN_Sec_TurretH_TurretWeapon_BP": "AB_DN_Per_Turret_Phys_Ability_BP",
+  "AB_DN_Sec_TurretH_Weapon_BP": "AB_DN_Per_Turret_Phys_Ability_BP",
+  "AB_RJ_Pri_Missile_Dmg_Ability_BP": "AB_AS_Pri_Missile_Super_Ability_BP",
+  "AB_RJ_Pri_Missile_Dmg_Weapon_BP": "AB_AS_Pri_Missile_Super_Ability_BP",
+  "AB_RJ_Pri_Tur_Buff_Ability_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_RJ_Pri_Tur_Buff_weapon01_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_RJ_Pri_Tur_Def_Ability_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_RJ_Pri_Tur_Def_weapon01_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_SC_Int_AltFire_AbiDec_Weapon_BP": "AB_SC_Int_AltFire_AbiDec_Ability_BP",
+  "AB_SC_Int_AltFire_SpeedDec_Weapon_BP": "AB_SC_Int_AltFire_SpeedDec_Ability_BP",
+  "AB_SC_Int_Buff_ClearFeats_Ability_BP": "AB_SU_Int_Buff_EnInc_Ability_BP",
+  "AB_SC_Per_Tur_DefH_Ability_BP": "AB_SC_Per_Tur_Off_Ability_BP",
+  "AB_SC_Per_Tur_DefH_weapon01_BP": "AB_SC_Per_Tur_Off_Ability_BP",
+  "AB_SC_Per_Tur_DefL_weapon01_BP": "AB_SC_Per_Tur_DefL_Ability_BP",
+  "AB_SC_Per_Tur_Off_weapon01_BP": "AB_SC_Per_Tur_Off_Ability_BP",
+  "AB_SC_Pri_Focus_Defensive_Ability_BP": "AB_SC_Pri_Focus_Weapon_Ability_BP",
+  "AB_SC_Sec_Mine_Dmg_Weapon01_BP": "AB_SC_Sec_Mine_Dmg_Ability_BP",
+  "AB_SC_Sec_Mine_Dmg_Weapon02_BP": "AB_SC_Sec_Mine_Dmg_Ability_BP",
+  "AB_SC_Sec_Mine_Scr_Ability_BP": "AB_SC_Sec_Mine_Dmg_Ability_BP",
+  "AB_SC_Sec_Mine_Scr_Weapon01_BP": "AB_SC_Sec_Mine_Dmg_Ability_BP",
+  "AB_SC_Sec_Mine_Scr_Weapon02_BP": "AB_SC_Sec_Mine_Dmg_Ability_BP",
+  "AB_SC_Sec_TrpH_Dmg_Weapon_BP": "AB_SC_Sec_TrpL_Dmg_Ability_BP",
+  "AB_SC_Sec_TrpH_Dmg_Weapon_Left_BP": "AB_SC_Sec_TrpL_Dmg_Ability_BP",
+  "AB_SC_Sec_TrpH_EnDec_Weap_BP": "AB_SC_Sec_TrpH_EnDec_Ability_BP",
+  "AB_SC_Sec_TrpH_EnDec_Weap_Left_BP": "AB_SC_Sec_TrpH_EnDec_Ability_BP",
+  "AB_SC_Sec_TrpH_PwrDec_Weap_Left_BP": "AB_SC_Sec_TrpH_PwrDec_Ability_BP",
+  "AB_SC_Sec_TrpH_PwrDec_Weapon_BP": "AB_SC_Sec_TrpH_PwrDec_Ability_BP",
+  "AB_SC_Sec_TrpL_Dmg_Weapon_BP": "AB_SC_Sec_TrpL_Dmg_Ability_BP",
+  "AB_SC_Sec_TrpL_Dmg_Weapon_Left_BP": "AB_SC_Sec_TrpL_Dmg_Ability_BP",
+  "AB_SN_Int_Buff_SpdInc_Ability_BP": "AB_SN_Int_Buff_ArInc_Ability_BP",
+  "AB_SN_Per_Pls_AbiDec_Ability_BP": "AB_SN_Per_Pls_Def_BP",
+  "AB_SN_Per_Pls_SpdDec_BP": "AB_SN_Per_Pls_Def_BP",
+  "AB_SN_Per_Tur_DefH_Ability_BP": "AB_SN_Per_Tur_Off_Ability_BP",
+  "AB_SN_Per_Tur_DefH_weapon01_BP": "AB_SN_Per_Tur_Off_Ability_BP",
+  "AB_SN_Per_Tur_DefL_weapon01_BP": "AB_SN_Per_Tur_DefL_Ability_BP",
+  "AB_SN_Per_Tur_Off_weapon01_BP": "AB_SN_Per_Tur_Off_Ability_BP",
+  "AB_SN_Pri_Catapult_Dmg_Weapon_BP": "AB_SN_Pri_Catapult_Dmg_Ability_BP",
+  "AB_SN_Pri_Catapult_Mine_Ability_BP": "AB_SN_Pri_Catapult_Turret_Ability_BP",
+  "AB_SN_Pri_Catapult_Mine_Weapon_BP": "AB_SN_Pri_Catapult_Turret_Ability_BP",
+  "AB_SN_Pri_Catapult_Turret_Weapon01_BP": "AB_SN_Pri_Catapult_Turret_Ability_BP",
+  "AB_SN_Pri_Catapult_Turret_Weapon02_BP": "AB_SN_Pri_Catapult_Turret_Ability_BP",
+  "AB_SN_Pri_FireMode_Weaken_Ability_BP": "AB_SN_Pri_FireMode_Rapid_Ability_BP",
+  "AB_SN_Pri_FireMode_Weaken_Weapon_BP": "AB_SN_Pri_FireMode_Rapid_Ability_BP",
+  "AB_SN_Pri_Firemode_Artillery_Weapon_BP": "AB_SN_Pri_Firemode_Artillery_Ability_BP",
+  "AB_SN_Pri_Turret_AbiDec_Ability_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_SN_Pri_Turret_AbiDec_weapon01_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_SN_Pri_Turret_Dmg_Ability_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_SN_Pri_Turret_Dmg_weapon01_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_SN_Pri_Turret_SpeedDec_Ability_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_SN_Pri_Turret_SpeedDec_weapon01_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_SN_Sec_Mine_Dmg_Ability_BP": "AB_SN_Sec_Mine_SpeedDec_Ability_BP",
+  "AB_SN_Sec_Mine_Dmg_Weapon_BP": "AB_SN_Sec_Mine_SpeedDec_Ability_BP",
+  "AB_SN_Sec_Mine_SpeedDec_Weapon_BP": "AB_SN_Sec_Mine_SpeedDec_Ability_BP",
+  "AB_SN_Sec_MslL_Dmg_Weapon_BP": "AB_SN_Sec_MslL_Dmg_Ability_BP",
+  "AB_SN_Sec_Msl_EnDec_Weapon_BP": "AB_SN_Sec_Msl_EnDec_Ability_BP",
+  "AB_SN_Sec_Msl_Scr_Ability_BP": "AB_SN_Sec_Msl_SpdDec_Ability_BP",
+  "AB_SN_Sec_Msl_Scr_Weapon_BP": "AB_SN_Sec_Msl_SpdDec_Ability_BP",
+  "AB_SN_Sec_Msl_SpdDec_Weapon_BP": "AB_SN_Sec_Msl_SpdDec_Ability_BP",
+  "AB_SU_Int_Buff_AbiInc_Ability_BP": "AB_SU_Int_Buff_EnInc_Ability_BP",
+  "AB_SU_Int_Buff_ArInc_Ability_BP": "AB_SU_Int_Buff_EnInc_Ability_BP",
+  "AB_SU_Int_Mov_Cloak_Ability_BP": "AB_SN_Int_Mov_Side_Ability_BP",
+  "AB_SU_Per_Tur_DefH_Ability_BP": "AB_SU_Per_Tur_HPInc_Ability_BP",
+  "AB_SU_Per_Tur_DefH_weapon01_BP": "AB_SU_Per_Tur_HPInc_Ability_BP",
+  "AB_SU_Per_Tur_DefL_weapon01_BP": "AB_SU_Per_Tur_DefL_Ability_BP",
+  "AB_SU_Per_Tur_HPInc_weapon01_BP": "AB_SU_Per_Tur_HPInc_Ability_BP",
+  "AB_SU_Pri_Drone_EnDecEsc_Ability_BP": "AB_SU_Pri_Drone_HealEsc_Ability_BP",
+  "AB_SU_Pri_Drone_EnDecEsc_weapon01_BP": "AB_SU_Pri_Drone_HealEsc_Ability_BP",
+  "AB_SU_Pri_Drone_EnIncEsc_Ability_BP": "AB_SU_Pri_Drone_HealEsc_Ability_BP",
+  "AB_SU_Pri_Drone_EnIncEsc_weapon01_BP": "AB_SU_Pri_Drone_HealEsc_Ability_BP",
+  "AB_SU_Pri_Drone_HealEsc_weapon01_BP": "AB_SU_Pri_Drone_HealEsc_Ability_BP",
+  "AB_SU_Pri_TurretH_MslWeapon_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_SU_Pri_TurretH_Weapon_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_SU_Pri_TurretL_MslWeapon_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_SU_Pri_TurretL_Weapon_BP": "AB_SU_Pri_TurretL_Ability_BP",
+  "AB_SU_Sec_Depl_HPInc_MslWeapon_BP": "AB_SU_Sec_Depl_HPInc_Ability_BP",
+  "AB_SU_Sec_Mine_Dmg_Ability_BP": "AB_SU_Sec_Mine_EnDEc_Ability_BP",
+  "AB_SU_Sec_Mine_Dmg_Weapon_BP": "AB_SU_Sec_Mine_EnDEc_Ability_BP",
+  "AB_SU_Sec_Mine_EnDec_Weapon_BP": "AB_SU_Sec_Mine_EnDEc_Ability_BP",
+  "AB_SU_Sec_MslL_Dmg_Weapon_BP": "AB_SU_Sec_MslL_Dmg_Ability_BP",
+  "AB_SU_Sec_Msl_ArDec_Ability_BP": "AB_SU_Sec_Msl_EnInc_Ability_BP",
+  "AB_SU_Sec_Msl_ArDec_Weapon_BP": "AB_SU_Sec_Msl_EnInc_Ability_BP",
+  "AB_SU_Sec_Msl_ArInc_Weapon_BP": "AB_SU_Sec_Msl_ArInc_Ability_BP",
+  "AB_SU_Sec_Msl_EnInc_Weapon_BP": "AB_SU_Sec_Msl_EnInc_Ability_BP",
+  "AB_SU_Sec_Msl_PwrInc_Ability_BP": "AB_SU_Sec_Msl_EnInc_Ability_BP",
+  "AB_SU_Sec_Msl_PwrInc_Weapon_BP": "AB_SU_Sec_Msl_EnInc_Ability_BP"
+ }
+}

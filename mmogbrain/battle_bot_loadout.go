@@ -1,10 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"math/rand/v2"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -182,11 +187,46 @@ var botLoadoutSlots = [10]string{"weapon_primary", "weapon_secondary",
 func botLoadoutBody(ids [10]int32, display string) string {
 	var b strings.Builder
 	n := 0
+	ruleSources := map[string]bool{}
+	aliases := map[string]string{}
 	for i, id := range ids {
-		if p := botItemClassPath(id); p != "" {
-			fmt.Fprintf(&b, "%s=%s\n", botLoadoutSlots[i], p)
-			n++
+		p := botItemClassPath(id)
+		if p == "" {
+			continue
 		}
+		if strings.HasPrefix(botLoadoutSlots[i], "ability_") {
+			// A bot only fires a module its controller has a rule for; the
+			// mod copies one from a controller that has it (rulesrc lines).
+			// No known rule anywhere: the bot keeps its own module.
+			family, donor, sources := botAbilityRuleSources(p)
+			if len(sources) == 0 {
+				continue
+			}
+			for _, src := range sources {
+				ruleSources[src] = true
+			}
+			if donor != family {
+				aliases[family] = donor
+			}
+		}
+		fmt.Fprintf(&b, "%s=%s\n", botLoadoutSlots[i], p)
+		n++
+	}
+	srcs := make([]string, 0, len(ruleSources))
+	for src := range ruleSources {
+		srcs = append(srcs, src)
+	}
+	slices.Sort(srcs)
+	for _, src := range srcs {
+		fmt.Fprintf(&b, "rulesrc=%s\n", src)
+	}
+	fams := make([]string, 0, len(aliases))
+	for f := range aliases {
+		fams = append(fams, f)
+	}
+	slices.Sort(fams)
+	for _, f := range fams {
+		fmt.Fprintf(&b, "rulealias=%s %s\n", f, aliases[f])
 	}
 	if n == 0 {
 		return ""
@@ -291,4 +331,44 @@ func botLoadoutExcluded(matchID string) map[string]bool {
 		out[u] = true
 	}
 	return out
+}
+
+var botAbilityRules struct {
+	sync.Once
+	table struct {
+		Rules   map[string][]string `json:"rules"`
+		Similar map[string]string   `json:"similar"`
+	}
+}
+
+// "_T2" before a trailing "_BP" or at the end (AB_X_Ability_T1 has no _BP);
+// same rule as the generator and the mod's AbilityFamily.
+var abilityTierSuffix = regexp.MustCompile(`_T\d(_BP)?$`)
+
+// botAbilityRuleSources finds a fire rule for the ability class at path:
+// its family (the blueprint name without the tier suffix), the family whose
+// rule it uses (itself, or a similar module's when no controller has one --
+// GUESS, see scripts/gen-ai-ability-rules.py) and the controller classes that
+// carry that rule; from data/ai/ability_rule_controllers.json.
+func botAbilityRuleSources(path string) (family, donor string, sources []string) {
+	botAbilityRules.Do(func() {
+		raw, err := os.ReadFile(filepath.Join(dreadconfig.DataDir(), "ai", "ability_rule_controllers.json"))
+		if err != nil {
+			logrus.WithError(err).Warn("bot loadouts: no ability rule table; bots keep their own modules")
+			return
+		}
+		if err := json.Unmarshal(raw, &botAbilityRules.table); err != nil {
+			logrus.WithError(err).Warn("bot loadouts: unreadable ability rule table; bots keep their own modules")
+		}
+	})
+	_, obj, ok := strings.Cut(path, ".")
+	if !ok {
+		return "", "", nil
+	}
+	family = abilityTierSuffix.ReplaceAllString(strings.TrimSuffix(obj, "_C"), "${1}")
+	donor = family
+	if _, has := botAbilityRules.table.Rules[family]; !has {
+		donor = botAbilityRules.table.Similar[family]
+	}
+	return family, donor, botAbilityRules.table.Rules[donor]
 }

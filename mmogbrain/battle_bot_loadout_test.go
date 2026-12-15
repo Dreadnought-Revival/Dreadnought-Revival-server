@@ -59,6 +59,10 @@ func TestBattleBotLoadoutSkipsPlayersInTheMatch(t *testing.T) {
 			"perk_first=/Game/Generic/Officer/Perk/PRK_COM_AbiInc_EWShield_BP.PRK_COM_AbiInc_EWShield_BP_C\n",
 			"pattern=/Game/Generic/VanityItems/",
 			"mesh=/Game/Generic/VanityItems/",
+			// The player's module goes with the controllers whose fire rules
+			// cover it (data/ai/ability_rule_controllers.json).
+			"ability_primary=/Game/Generic/Abilities/Dreadnought/Pri_BS_MG/AB_DN_Pri_BS_MG_Ability_BP.AB_DN_Pri_BS_MG_Ability_BP_C\n",
+			"rulesrc=/Game/Generic/AI/PVE/Horde/Difficult/VH_AiHordeDreadnoughtLight_Behavior_Broadside_Hard_YAICtrl_BP.VH_AiHordeDreadnoughtLight_Behavior_Broadside_Hard_YAICtrl_BP_C\n",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("missing %q in:\n%s", want, body)
@@ -68,4 +72,52 @@ func TestBattleBotLoadoutSkipsPlayersInTheMatch(t *testing.T) {
 			t.Fatalf("player id in the reply:\n%s", body)
 		}
 	}
+}
+
+// A module no controller has a fire rule for is not handed to a bot: it could
+// not fire it (the bot keeps its own).
+func TestBotLoadoutSkipsModulesWithoutARule(t *testing.T) {
+	if _, _, got := botAbilityRuleSources("/Game/X/AB_Made_Up_Ability_T2_BP.AB_Made_Up_Ability_T2_BP_C"); len(got) != 0 {
+		t.Fatalf("rule sources for a made-up module: %v", got)
+	}
+	body := botLoadoutBody([10]int32{100597794, 0, 999999999}, "")
+	if strings.Contains(body, "ability_primary=") || strings.Contains(body, "rulesrc=") {
+		t.Fatalf("unknown module offered:\n%s", body)
+	}
+	if fam, donor, got := botAbilityRuleSources("/Game/Generic/Abilities/Dreadnought/Pri_BS_MG/AB_DN_Pri_BS_MG_Ability_T3_BP.AB_DN_Pri_BS_MG_Ability_T3_BP_C"); len(got) == 0 ||
+		fam != "AB_DN_Pri_BS_MG_Ability_BP" || donor != fam {
+		t.Fatalf("tier variant: family %q donor %q sources %v", fam, donor, got)
+	}
+	// No _BP suffix: AB_DN_Int_Warp_Ability (a controller has its rule).
+	if fam, _, got := botAbilityRuleSources("/Game/X/AB_DN_Int_Warp_Ability_T2.AB_DN_Int_Warp_Ability_T2_C"); fam != "AB_DN_Int_Warp_Ability" || len(got) == 0 {
+		t.Fatalf("no-_BP module: family %q sources %v", fam, got)
+	}
+	// "Int_Cloak" must not lose its "_C".
+	if fam, _, _ := botAbilityRuleSources("/Game/X/AB_SN_Int_Cloak_Static_Ability_BP.AB_SN_Int_Cloak_Static_Ability_BP_C"); fam != "AB_SN_Int_Cloak_Static_Ability_BP" {
+		t.Fatalf("cloak family %q", fam)
+	}
+	// A module no controller has a rule for borrows a similar module's.
+	fam, donor, got := botAbilityRuleSources("/Game/X/AB_DN_Per_Pls_ArInc_BP.AB_DN_Per_Pls_ArInc_BP_C")
+	if donor == fam || donor == "" || len(got) == 0 {
+		t.Fatalf("borrowing: family %q donor %q sources %v", fam, donor, got)
+	}
+}
+
+// The reply names the borrowed rule so the host can file it under the module.
+func TestBotLoadoutSendsRuleAliases(t *testing.T) {
+	for id, e := range botItemPathsForTest() {
+		if strings.Contains(e, "AB_DN_Per_Pls_ArInc_BP") {
+			body := botLoadoutBody([10]int32{100597794, 0, id}, "")
+			if !strings.Contains(body, "rulealias=AB_DN_Per_Pls_ArInc_BP ") || !strings.Contains(body, "ability_primary=") {
+				t.Fatalf("no alias for a borrowed rule:\n%s", body)
+			}
+			return
+		}
+	}
+	t.Skip("no AB_DN_Per_Pls_ArInc item in the conversion table")
+}
+
+func botItemPathsForTest() map[int32]string {
+	botItemClassPath(1)
+	return botItemPaths.byID
 }

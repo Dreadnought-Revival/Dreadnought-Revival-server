@@ -1321,6 +1321,7 @@ static void ReportFarAway(uint8_t *pawn, const char *what);
 static void NpcAiStartTick(uint8_t *gm);
 static void BotTuneTick(uint8_t *gm);
 static void BotTacticsTick(uint8_t *gm);
+static void PathStatsTick(uint8_t *gm);
 
 static bool ClassChainContains(UObjectMin *obj, const char *needle);
 
@@ -1413,6 +1414,7 @@ static void __fastcall HookGameModeTimer(void *gameMode) {
   BotTuneTick(gm);
   PlayersTick(gm);
   BotTacticsTick(gm);
+  PathStatsTick(gm);
   EscalationTick(gm);
   ClassTimeTick(gm);
   SpeedCheckTick(gm);
@@ -11967,11 +11969,13 @@ static uint32_t __fastcall HookGetRandSpawnForNpc(void *gameMode, int npc) {
 // picks a random stored loadout of a line ship with the bot's EYShipClass and
 // tier from someone not in this match (/battle/botloadout), the host loads each
 // asset by path, and after the call the entry gets its own values back (other
-// bots share it). The hull stays the bot's. A slot is only replaced by an
+// bots share it). The hull stays the bot's; a module only with a fire rule for
+// it (see "Ability fire rules"). A slot is only replaced by an
 // asset of the same kind (a weapon class for a weapon slot, a mesh part whose
 // own m_shipType is the bot's class and whose m_meshType names the slot); a
 // missing or refused one keeps the game's value. Team Deathmatch and Turbo
 // TDM only.
+#define RVA_CAP_ABILITY_TO_TIER 0x2FF860 // 0x2FF860-0x2FF8D4: (out class, tier, ability class, flag) -> out
 #define RVA_BOT_FIT_FROM_DATASET 0x254B40 // 0x254B40-0x254C4D (+ cold chunks), only caller 0x2693A0
 #define NPC_DATA_ENTRY_SIZE 0xD8
 typedef void(__fastcall *tBotFitFromDataset)(void *scene, uint64_t shipId, void *a3, void *a4, void *a5, void *pawn);
@@ -12012,6 +12016,213 @@ static UObjectMin *LoadByPath(UObjectMin *objectClass, const char *path) {
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     return nullptr;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Ability fire rules for players' modules on bots (2026-12-14, operator: "cant
+// we add the controller to use the abilities?").
+//
+// A bot fires a module only if its controller has a rule for it (verified in
+// the exe): 0x29C5F0(controller, assigned controller class) -- run whenever
+// the behaviour tree assigns a controller (Behavior, Skirmish, Flee, ...) --
+// copies that class's default m_fireAbilities (+0x860, TArray<FYAIFireAbility>,
+// 0xD0 each, plain data after the FTableRowBase vtable; class at +0x10) into
+// the live controller (0x278980), caps each rule's class to the bot's tier
+// (0x2FF860, within the module's family), and looks it up in the ship's module
+// list (+0x870 UClass*, count +0x878). A module with no rule logs "does not
+// have ability activation rules" and is never fired.
+//
+// So rules are borrowed: mmogbrain sends, with a player's modules, the
+// controller blueprints whose rules cover them (rulesrc=,
+// data/ai/ability_rule_controllers.json); the host loads those classes and
+// keeps a copy of every rule by module family (the blueprint name without its
+// _T<n> tier suffix). For the one 0x29C5F0 call, the assigned class's default
+// rule list is swapped for one with a borrowed rule (class set to the ship's
+// own module) for each module the list does not cover, then put back.
+// GUESS: a rule written for another bot type (often a PvE one) plays sensibly
+// on a TDM bot; m_abilityIndex is kept from the donor.
+#define RVA_ASSIGN_CONTROLLER_RULES 0x29C5F0 // 0x29C5F0-0x29C648 (+ chunks); callers 0x2687B7, 0x28E340, 0x2A95E3, 0x77A640
+#define FIRE_RULE_SIZE 0xD0
+#define OFF_CTRL_FIRE_RULES 0x860
+#define OFF_CTRL_SHIP_ABILITIES 0x870
+struct FireRuleEntry {
+  char family[112];
+  uint8_t rule[FIRE_RULE_SIZE];
+};
+static FireRuleEntry g_fireRules[768];
+static int g_fireRuleCount = 0;
+static char g_ruleSourcesLoaded[64][200];
+static int g_ruleSourceCount = 0;
+
+// "AB_X_Ability_T2_BP_C" -> "AB_X_Ability_BP", "AB_X_Ability_T1_C" ->
+// "AB_X_Ability" (some have no _BP); only a trailing _C is the class suffix.
+// Same rule as scripts/gen-ai-ability-rules.py and mmogbrain.
+static void AbilityFamily(const char *clsName, char *out, size_t outLen) {
+  out[0] = 0;
+  if (!clsName)
+    return;
+  _snprintf_s(out, outLen, _TRUNCATE, "%s", clsName);
+  size_t n = strlen(out);
+  if (n > 2 && !strcmp(out + n - 2, "_C"))
+    out[n -= 2] = 0;
+  if (n > 6 && !strcmp(out + n - 3, "_BP") && out[n - 6] == '_' && out[n - 5] == 'T' && isdigit((unsigned char)out[n - 4]))
+    memmove(out + n - 6, out + n - 3, 4);
+  else if (n > 3 && out[n - 3] == '_' && out[n - 2] == 'T' && isdigit((unsigned char)out[n - 1]))
+    out[n - 3] = 0;
+}
+
+// A module no controller has a rule for borrows a similar module's (from
+// mmogbrain's "rulealias=<family> <donor family>"; GUESS, see
+// scripts/gen-ai-ability-rules.py).
+static char g_ruleAlias[128][2][112];
+static int g_ruleAliasCount = 0;
+
+// The module class the fit put into a bot's data entry, by family. A borrowed
+// rule must carry THIS (uncapped) class: 0x29C5F0 caps every rule's class to
+// the bot's tier (0x2FF860) before comparing it with the ship's modules, which
+// 0x254B40 capped from this same class. A rule carrying the ship's already
+// capped class matched nothing (2026-12-15: "abilitiesIndexesInUse: ." on
+// every warning, 600-870 per match).
+static struct {
+  char family[112];
+  UObjectMin *cls;
+} g_fitAbility[256];
+static int g_fitAbilityCount = 0;
+static void RememberFitAbility(const char *family, UObjectMin *cls) {
+  for (int i = 0; i < g_fitAbilityCount; ++i)
+    if (!strcmp(g_fitAbility[i].family, family)) {
+      g_fitAbility[i].cls = cls;
+      return;
+    }
+  if (g_fitAbilityCount < 256) {
+    _snprintf_s(g_fitAbility[g_fitAbilityCount].family, 112, _TRUNCATE, "%s", family);
+    g_fitAbility[g_fitAbilityCount++].cls = cls;
+  }
+}
+static UObjectMin *FitAbilityClass(const char *family) {
+  for (int i = 0; i < g_fitAbilityCount; ++i)
+    if (!strcmp(g_fitAbility[i].family, family))
+      return g_fitAbility[i].cls;
+  return nullptr;
+}
+
+static const FireRuleEntry *FireRuleFor(const char *family) {
+  for (int pass = 0; pass < 2 && family; ++pass) {
+    for (int i = 0; i < g_fireRuleCount; ++i)
+      if (!strcmp(g_fireRules[i].family, family))
+        return &g_fireRules[i];
+    const char *donor = nullptr;
+    for (int i = 0; i < g_ruleAliasCount && !donor; ++i)
+      if (!strcmp(g_ruleAlias[i][0], family))
+        donor = g_ruleAlias[i][1];
+    family = donor;
+  }
+  return nullptr;
+}
+
+// Load one rule-source controller class and file its default rules by family.
+static void LoadRuleSource(UObjectMin *uclass, const char *path) {
+  for (int i = 0; i < g_ruleSourceCount; ++i)
+    if (!strcmp(g_ruleSourcesLoaded[i], path))
+      return;
+  if (g_ruleSourceCount < 64)
+    _snprintf_s(g_ruleSourcesLoaded[g_ruleSourceCount++], 200, _TRUNCATE, "%s", path);
+  UObjectMin *cls = LoadByPath(uclass, path);
+  uint8_t *cdo = cls && IsReadable((uint8_t *)cls + OFF_UCLASS_DEFAULT_OBJECT, 8)
+                     ? *(uint8_t **)((uint8_t *)cls + OFF_UCLASS_DEFAULT_OBJECT) : nullptr;
+  if (!cdo || !IsReadable(cdo + OFF_CTRL_FIRE_RULES, 0x10)) {
+    Logf("ability rules: %s -- %s; its rules are not available", path, cls ? "no default object" : "did not load");
+    return;
+  }
+  uint8_t *rules = *(uint8_t **)(cdo + OFF_CTRL_FIRE_RULES);
+  int n = *(int32_t *)(cdo + OFF_CTRL_FIRE_RULES + 8), added = 0;
+  if (!rules || n <= 0 || n > 256 || !IsReadable(rules, (size_t)n * FIRE_RULE_SIZE))
+    return;
+  for (int i = 0; i < n && g_fireRuleCount < (int)(sizeof g_fireRules / sizeof g_fireRules[0]); ++i) {
+    UObjectMin *ab = *(UObjectMin **)(rules + (size_t)i * FIRE_RULE_SIZE + 0x10);
+    char fam[112];
+    AbilityFamily(ab && IsReadable(ab, sizeof(UObjectMin)) ? NameText(ab->Name) : nullptr, fam, sizeof fam);
+    if (!fam[0] || FireRuleFor(fam))
+      continue;
+    FireRuleEntry &e = g_fireRules[g_fireRuleCount++];
+    _snprintf_s(e.family, sizeof e.family, _TRUNCATE, "%s", fam);
+    memcpy(e.rule, rules + (size_t)i * FIRE_RULE_SIZE, FIRE_RULE_SIZE);
+    ++added;
+  }
+  Logf("ability rules: %s -- %d rules, %d new families (library %d)", NameText(cls->Name) ? NameText(cls->Name) : path, n,
+       added, g_fireRuleCount);
+}
+
+typedef void(__fastcall *tAssignControllerRules)(void *ctrl, void *cls);
+static tAssignControllerRules g_origAssignControllerRules = nullptr;
+
+static void __fastcall HookAssignControllerRules(void *ctrlArg, void *clsArg) {
+  static uint8_t s_buf[64 * FIRE_RULE_SIZE];
+  uint8_t *cdo = nullptr, saved[0x10];
+  bool swapped = false;
+  __try {
+    uint8_t *ctrl = (uint8_t *)ctrlArg, *cls = (uint8_t *)clsArg;
+    if (g_fireRuleCount > 0 && ctrl && cls && IsReadable(cls + OFF_UCLASS_DEFAULT_OBJECT, 8) &&
+        IsReadable(ctrl + OFF_CTRL_SHIP_ABILITIES, 0x10)) {
+      cdo = *(uint8_t **)(cls + OFF_UCLASS_DEFAULT_OBJECT);
+      UObjectMin **ship = *(UObjectMin ***)(ctrl + OFF_CTRL_SHIP_ABILITIES);
+      int nShip = *(int32_t *)(ctrl + OFF_CTRL_SHIP_ABILITIES + 8);
+      if (cdo && IsReadable(cdo + OFF_CTRL_FIRE_RULES, 0x10) && ship && nShip > 0 && nShip <= 16 &&
+          IsReadable(ship, (size_t)nShip * 8)) {
+        uint8_t *rules = *(uint8_t **)(cdo + OFF_CTRL_FIRE_RULES);
+        int n = *(int32_t *)(cdo + OFF_CTRL_FIRE_RULES + 8);
+        if (n >= 0 && n + nShip <= 64 && (n == 0 || (rules && IsReadable(rules, (size_t)n * FIRE_RULE_SIZE)))) {
+          if (n > 0)
+            memcpy(s_buf, rules, (size_t)n * FIRE_RULE_SIZE);
+          int total = n;
+          for (int k = 0; k < nShip; ++k) {
+            UObjectMin *ab = ship[k];
+            char fam[112];
+            AbilityFamily(ab && IsReadable(ab, sizeof(UObjectMin)) ? NameText(ab->Name) : nullptr, fam, sizeof fam);
+            if (!fam[0])
+              continue;
+            bool covered = false;
+            for (int i = 0; i < n && !covered; ++i) {
+              UObjectMin *rc = *(UObjectMin **)(rules + (size_t)i * FIRE_RULE_SIZE + 0x10);
+              char rf[112];
+              AbilityFamily(rc && IsReadable(rc, sizeof(UObjectMin)) ? NameText(rc->Name) : nullptr, rf, sizeof rf);
+              covered = rf[0] && !strcmp(rf, fam);
+            }
+            if (covered)
+              continue;
+            const FireRuleEntry *lib = FireRuleFor(fam);
+            UObjectMin *fitCls = FitAbilityClass(fam);
+            if (!lib || !fitCls)
+              continue; // not a module our fit gave this bot
+            uint8_t *r = s_buf + (size_t)total * FIRE_RULE_SIZE;
+            memcpy(r, lib->rule, FIRE_RULE_SIZE);
+            *(UObjectMin **)(r + 0x10) = fitCls;
+            ++total;
+            static int s_logged = 0;
+            if (s_logged++ < 60)
+              Logf("ability rules: %s gets a borrowed rule for %s (rule class %s, ship has %s, index %d)",
+                   NameText(((UObjectMin *)cls)->Name), fam, NameText(fitCls->Name), NameText(ab->Name),
+                   *(int32_t *)(r + 0x08));
+          }
+          if (total > n) {
+            memcpy(saved, cdo + OFF_CTRL_FIRE_RULES, 0x10);
+            *(uint8_t **)(cdo + OFF_CTRL_FIRE_RULES) = s_buf;
+            *(int32_t *)(cdo + OFF_CTRL_FIRE_RULES + 8) = total;
+            *(int32_t *)(cdo + OFF_CTRL_FIRE_RULES + 12) = 64;
+            swapped = true;
+          }
+        }
+      }
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("ability rules: EXCEPTION 0x%08X preparing rules; the controller's own", GetExceptionCode());
+    if (swapped)
+      memcpy(cdo + OFF_CTRL_FIRE_RULES, saved, 0x10);
+    swapped = false;
+  }
+  g_origAssignControllerRules(ctrlArg, clsArg);
+  if (swapped)
+    memcpy(cdo + OFF_CTRL_FIRE_RULES, saved, 0x10);
 }
 
 static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, void *a3, void *a4, void *a5, void *pawn) {
@@ -12064,6 +12275,10 @@ static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, vo
           int off;
         };
         static const ClassSlot kSlots[] = {
+            // Abilities only with a fire rule for them (see "Ability fire
+            // rules"): without one, the "does not have ability activation
+            // rules" warning went from ~20 to ~790 per match (2026-12-14) and
+            // the modules went unused. Officer perks are passive.
             {"weapon_primary", "Weapon", 0x88},     {"weapon_secondary", "Weapon", 0x90},
             {"ability_primary", "Abilit", 0x28},    {"ability_secondary", "Abilit", 0x30},
             {"ability_perimeter", "Abilit", 0x38},  {"ability_internal", "Abilit", 0x40},
@@ -12072,12 +12287,65 @@ static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, vo
         };
         char v[512], row[16] = "?";
         FieldValue(body, "row", row, sizeof row);
-        int items = 0, itemsOffered = 0, skins = 0, skinsOffered = 0;
+        int items = 0, itemsOffered = 0, skins = 0, skinsOffered = 0, ownModules = 0;
+        // The controllers whose fire rules cover the player's modules.
+        for (const char *line = body; line && *line;) {
+          const char *end = strchr(line, '\n');
+          size_t len = end ? (size_t)(end - line) : strlen(line);
+          if (len > 8 && !strncmp(line, "rulesrc=", 8) && len - 8 < sizeof v) {
+            memcpy(v, line + 8, len - 8);
+            v[len - 8] = 0;
+            LoadRuleSource(uclass, v);
+          } else if (len > 10 && !strncmp(line, "rulealias=", 10) && len - 10 < sizeof v) {
+            memcpy(v, line + 10, len - 10);
+            v[len - 10] = 0;
+            char *sp = strchr(v, ' ');
+            if (sp) {
+              *sp = 0;
+              bool known = false;
+              for (int i = 0; i < g_ruleAliasCount && !known; ++i)
+                known = !strcmp(g_ruleAlias[i][0], v);
+              if (!known && g_ruleAliasCount < 128) {
+                _snprintf_s(g_ruleAlias[g_ruleAliasCount][0], 112, _TRUNCATE, "%s", v);
+                _snprintf_s(g_ruleAlias[g_ruleAliasCount][1], 112, _TRUNCATE, "%s", sp + 1);
+                ++g_ruleAliasCount;
+                Logf("ability rules: %s has no rule of its own; borrows %s's (GUESS)", v, sp + 1);
+              }
+            }
+          }
+          line = end ? end + 1 : nullptr;
+        }
         for (const ClassSlot &k : kSlots) {
           if (!FieldValue(body, k.key, v, sizeof v))
             continue;
           ++itemsOffered;
           UObjectMin *cls = LoadByPath(uclass, v);
+          if (cls && k.kind[0] == 'A') {
+            // Cap the module to the bot's tier the way 0x29C5F0 caps every
+            // fire rule (0x2FF860 with the controller's tier): a tier I bot
+            // with a player's _T2 module kept _T2 on the ship while its rules
+            // were capped to _T1, so none matched (2026-12-15, 738 warnings
+            // with the right class names in the rules).
+            UObjectMin *capped = nullptr;
+            __try {
+              ((void **(__fastcall *)(void **, int, void *, char))(g_base + RVA_CAP_ABILITY_TO_TIER))((void **)&capped, tier,
+                                                                                                    cls, 0);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+              capped = nullptr;
+            }
+            static int s_capLogged = 0;
+            if (capped && capped != cls && s_capLogged++ < 20)
+              Logf("bot fit: %s capped to tier %d: %s", NameText(cls->Name), tier, NameText(capped->Name));
+            if (capped)
+              cls = capped;
+            char fam[112];
+            AbilityFamily(NameText(cls->Name), fam, sizeof fam);
+            if (!FireRuleFor(fam)) {
+              ++ownModules; // no rule to fire it with: the bot keeps its own
+              continue;
+            }
+            RememberFitAbility(fam, cls);
+          }
           if (cls && ClassHasAncestorNamed(cls, k.kind)) {
             *(UObjectMin **)(entry + k.off) = cls;
             ++items;
@@ -12128,9 +12396,10 @@ static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, vo
         }
         char same[8] = "0";
         FieldValue(body, "same_ship", same, sizeof same);
-        Logf("bot fit: %s (class %d, tier %d, precast %d) <- player loadout %s (%s): %d of %d items, %d of %d skin parts",
+        Logf("bot fit: %s (class %d, tier %d, precast %d) <- player loadout %s (%s): %d of %d items (%d modules kept: no fire rule), "
+             "%d of %d skin parts",
              idName ? idName : "?", shipClass, tier, (int)precast, row, same[0] == '1' ? "same ship" : "same class and tier",
-             items, itemsOffered, skins, skinsOffered);
+             items, itemsOffered, ownModules, skins, skinsOffered);
       }
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -12142,6 +12411,145 @@ static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, vo
   g_origBotFitFromDataset(sceneArg, shipId, a3, a4, a5, pawn);
   if (entry)
     memcpy(entry, saved, sizeof saved);
+}
+
+// ---------------------------------------------------------------------------
+// Bot pathfinding: the host's own player is no path helper (phase 3,
+// 2026-12-14).
+//
+// Bots' paths are computed by the PLAYERS' clients (verified in the exe,
+// YDNSearchManager): a path request (0x2A0DA0) asks the N least-loaded
+// entries of the manager's client list (0x28B230; list +0x5C0, 0xC each:
+// weak PlayerController, float load at +8; built by 0x296C00 from every
+// player controller) with Client_StartDistributedPath and waits up to 3 s
+// (pending list +0x5B0, 0x28 each); no answer by then and the bot gets an
+// empty path (0x28C430). Our host has a player controller of its own (the
+// shipping game exe always makes a local player; the original servers did
+// not), so it is in that list; a request sent to it runs locally and stops at
+// "Client_StartDistributedPath called on a dedicated server" (10-14 per TDM
+// match, 2026-12-14) -- that copy is never answered.
+//
+// Fix: before each pick, the local controller (no net connection) is marked
+// fully loaded, so it is only chosen when the real clients are not enough.
+// The list itself is left as the game built it (removing the entry would make
+// 0x28B230 rebuild it on every request: it compares its size with the
+// world's player count).
+//
+// Measured per match, logged every 60 s: path requests, answered in time,
+// timed out (an empty path for the bot), no client to ask.
+#define RVA_DN_PICK_CLIENTS 0x28B230    // 0x28B230-0x28B593, (mgr, out TArray, int n); also calls itself
+#define RVA_DN_AVAILABLE_CLIENTS 0x28ACF0 // 0x28ACF0-0x28ADFB, (mgr, out TArray, int n); only caller 0x2A0DA0
+#define RVA_DN_TAKE_PATH_RESULT 0x28C430 // 0x28C430-0x28C46A, (mgr, path id, out path, out flag) -> 1 done
+#define OFF_DN_CLIENTS 0x5C0
+#define OFF_DN_PENDING 0x5B0
+#define OFF_WORLD_TIME_SECONDS 0x8C0
+
+typedef void *(__fastcall *tDnPick)(void *mgr, void *out, int n);
+static tDnPick g_origDnPickClients = nullptr, g_origDnAvailableClients = nullptr;
+typedef uint64_t(__fastcall *tDnTakeResult)(void *mgr, int pathId, void *outPath, uint8_t *outFlag);
+static tDnTakeResult g_origDnTakePathResult = nullptr;
+static struct {
+  int requests, noClient, asked, answered, timedOut, localMarked;
+} g_pathStats, g_pathStatsMatch;
+
+static UObjectMin *WeakObject(const int32_t *weak) {
+  FUObjectArrayMin *arr = GObjects();
+  int idx = weak[0];
+  if (!arr || !arr->Objects || idx < 0 || idx >= arr->NumElements)
+    return nullptr;
+  FUObjectItemMin &item = arr->Objects[idx];
+  return item.SerialNumber == weak[1] ? item.Object : nullptr;
+}
+
+static void *__fastcall HookDnPickClients(void *mgr, void *out, int n) {
+  __try {
+    uint8_t *m = (uint8_t *)mgr;
+    if (m && IsReadable(m + OFF_DN_CLIENTS, 0x10)) {
+      uint8_t *list = *(uint8_t **)(m + OFF_DN_CLIENTS);
+      int count = *(int32_t *)(m + OFF_DN_CLIENTS + 8);
+      if (list && count > 0 && count < 256 && IsReadable(list, (size_t)count * 0xC))
+        for (int i = 0; i < count; ++i) {
+          uint8_t *e = list + (size_t)i * 0xC;
+          UObjectMin *pc = WeakObject((int32_t *)e);
+          if (pc && IsReadable((uint8_t *)pc + OFF_PC_NETCONNECTION, 8) &&
+              !*(void **)((uint8_t *)pc + OFF_PC_NETCONNECTION) && *(float *)(e + 8) < 1e30f) {
+            *(float *)(e + 8) = 3.0e38f; // no connection: the host's own controller
+            ++g_pathStats.localMarked;
+          }
+        }
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+  return g_origDnPickClients(mgr, out, n);
+}
+
+static void *__fastcall HookDnAvailableClients(void *mgr, void *out, int n) {
+  void *r = g_origDnAvailableClients(mgr, out, n);
+  __try {
+    int got = out && IsReadable((uint8_t *)out + 8, 4) ? *(int32_t *)((uint8_t *)out + 8) : 0;
+    if (got > 0)
+      ++g_pathStats.requests, g_pathStats.asked += got;
+    else
+      ++g_pathStats.noClient;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+  return r;
+}
+
+static uint64_t __fastcall HookDnTakePathResult(void *mgr, int pathId, void *outPath, uint8_t *outFlag) {
+  int outcome = 0; // 1 answered, 2 timed out
+  __try {
+    uint8_t *m = (uint8_t *)mgr;
+    if (m && IsReadable(m + OFF_DN_PENDING, 0x10)) {
+      uint8_t *list = *(uint8_t **)(m + OFF_DN_PENDING);
+      int count = *(int32_t *)(m + OFF_DN_PENDING + 8);
+      if (list && count > 0 && count < 4096 && IsReadable(list, (size_t)count * 0x28))
+        for (int i = 0; i < count; ++i) {
+          uint8_t *e = list + (size_t)i * 0x28;
+          if (*(int32_t *)e != pathId)
+            continue;
+          if (*(int32_t *)(e + 0x20) != 0) { // 0x28C430 tests (float)int == 0
+            outcome = 1;
+          } else {
+            uint8_t *world = (uint8_t *)((void *(__fastcall *)(void *))(*(void ***)m)[0x108 / 8])(m);
+            if (world && IsReadable(world + OFF_WORLD_TIME_SECONDS, 4) &&
+                *(float *)(world + OFF_WORLD_TIME_SECONDS) - *(float *)(e + 0x1C) > *(float *)(e + 0x18))
+              outcome = 2;
+          }
+          break;
+        }
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+  uint64_t r = g_origDnTakePathResult(mgr, pathId, outPath, outFlag);
+  if (outcome == 1)
+    ++g_pathStats.answered;
+  else if (outcome == 2)
+    ++g_pathStats.timedOut;
+  return r;
+}
+
+static void PathStatsTick(uint8_t *gm) {
+  static DWORD s_last = 0;
+  static void *s_gm = nullptr;
+  DWORD now = GetTickCount();
+  if (s_gm != gm) {
+    s_gm = gm;
+    memset(&g_pathStatsMatch, 0, sizeof g_pathStatsMatch);
+    s_last = now;
+  }
+  if (now - s_last < 60000)
+    return;
+  s_last = now;
+  auto &a = g_pathStats, &t = g_pathStatsMatch;
+  t.requests += a.requests, t.noClient += a.noClient, t.asked += a.asked, t.answered += a.answered,
+      t.timedOut += a.timedOut, t.localMarked += a.localMarked;
+  if (a.requests || a.noClient || a.timedOut)
+    Logf("bot paths: last minute %d requests (%.1f clients each), %d answered, %d timed out, %d with no client | match %d / "
+         "%d / %d / %d; host's own controller skipped %d times",
+         a.requests, a.requests ? (double)a.asked / a.requests : 0.0, a.answered, a.timedOut, a.noClient, t.requests,
+         t.answered, t.timedOut, t.noClient, t.localMarked);
+  memset(&a, 0, sizeof a);
 }
 
 static void InstallSwitchedHook(const char *what, uintptr_t rva, void *detour,
@@ -12896,6 +13304,15 @@ static DWORD WINAPI Startup(LPVOID) {
   InstallSwitchedHook("bot class choice (GetRandSpawnForNPC: counter an unbalanced enemy team)",
                       RVA_GET_RAND_SPAWN_FOR_NPC, (void *)&HookGetRandSpawnForNpc,
                       (void **)&g_origGetRandSpawnForNpc);
+  InstallSwitchedHook("bot paths: pick helper clients (0x28B230: never the host's own controller first)",
+                      RVA_DN_PICK_CLIENTS, (void *)&HookDnPickClients, (void **)&g_origDnPickClients);
+  InstallSwitchedHook("bot paths: requests (0x28ACF0, counted)", RVA_DN_AVAILABLE_CLIENTS,
+                      (void *)&HookDnAvailableClients, (void **)&g_origDnAvailableClients);
+  InstallSwitchedHook("bot paths: results (0x28C430, answered / timed out counted)", RVA_DN_TAKE_PATH_RESULT,
+                      (void *)&HookDnTakePathResult, (void **)&g_origDnTakePathResult);
+  InstallSwitchedHook("ability rules (0x29C5F0: borrowed fire rules for players' modules on bots)",
+                      RVA_ASSIGN_CONTROLLER_RULES, (void *)&HookAssignControllerRules,
+                      (void **)&g_origAssignControllerRules);
   InstallSwitchedHook("bot fit (0x254B40: a random player's loadout and skin on each TDM bot)",
                       RVA_BOT_FIT_FROM_DATASET, (void *)&HookBotFitFromDataset,
                       (void **)&g_origBotFitFromDataset);
