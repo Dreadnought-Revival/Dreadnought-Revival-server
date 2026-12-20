@@ -138,7 +138,7 @@ func TestScoringDocumentServesTheOriginalTable(t *testing.T) {
 	doc := string(scoringDocument())
 	for _, want := range [][2]string{
 		{"EventName", "CaptainKill_SameTier"},
-		{"EventScore", "TDM(65) : TM (10) : TE(110): IVN(30) : POD_TDM(70) : BC(65) : TURBO_TDM(65)"},
+		{"EventScore", "TDM(65) : TM (10) : TE(110): IVN(30) : POD_TDM(70) : BC(60) : TURBO_TDM(65)"},
 		{"EventName", "AITargetL"}, // the table's FighterKill
 		{"EventScore", "IVN(8)"},
 	} {
@@ -151,8 +151,16 @@ func TestScoringDocumentServesTheOriginalTable(t *testing.T) {
 			t.Errorf("%s is served; end-of-match events stay with mmogbrain", eom)
 		}
 	}
-	if !strings.Contains(doc, "TER(250)") {
-		t.Error("Conquest's 1.12.0 values (TerritoryCapturedPoint TER(250)) are missing")
+	if !strings.Contains(doc, "TER(500)") {
+		t.Error("Conquest's final values (TerritoryCapturedPoint TER(500)) are missing")
+	}
+	// The final table's reward flags and parameters reach the host, every
+	// number as a string (the parser reads double, int64 or string).
+	for _, want := range [][2]string{{"ApplyTierBonus", "1"}, {"RewardCategory", "2"}, {"XPTierMlt", "20"},
+		{"MaxScore", "10000"}, {"FXPLegMlt", "10"}, {"CRVetMlt", "50"}, {"CR", "1400"}, {"Threshold", "500"}, {"GMCode", "BC"}} {
+		if countWireStringField(doc, want[0], want[1]) == 0 {
+			t.Errorf("document lacks %s %q", want[0], want[1])
+		}
 	}
 }
 
@@ -245,31 +253,25 @@ func TestEveryScoringValueNamesEveryRowMode(t *testing.T) {
 	}
 }
 
-// The zeros spelled out for PlayTime / BERSERKER credits must not move a
-// payout: 1.11.1 (the live game's table outside Conquest) had no credits for
-// either, 1.12.0 (Conquest only) paid TER(10) and TER(1).
-func TestExplicitZeroCreditsKeepTheOriginalPayout(t *testing.T) {
-	for event, ter := range map[string]int{"PlayTime": 10, "RecentIncomingRawDamageXCloseEnemies": 1} {
+// The final (2022) table pays credits for play time and BERSERKER, which the
+// 1.11.1 sheet did not (it had explicit zeros); the import keeps them as the
+// export has them.
+func TestFinalTableCreditsForPlayTimeAndBerserker(t *testing.T) {
+	for event, want := range map[string][2]int{"PlayTime": {10, 20}, "RecentIncomingRawDamageXCloseEnemies": {4, 2}} {
 		r, ok := findOriginalScoringRow(event)
 		if !ok {
 			t.Fatalf("no %s row", event)
 		}
-		for _, mode := range []string{"TDM", "TE", "IVN", "POD_TDM", "BC", "TURBO_TDM", "TM"} {
-			if got := scoringValueFor(r.EventCredits, mode); got != 0 {
-				t.Errorf("%s credits in %s = %d, want 0 (1.11.1 had none)", event, mode, got)
-			}
+		if got := scoringValueFor(r.EventCredits, "TDM"); got != want[0] {
+			t.Errorf("%s credits in TDM = %d, want %d", event, got, want[0])
 		}
-		if got := scoringValueFor(r.EventCredits, "TER"); got != ter {
-			t.Errorf("%s credits in TER = %d, want %d", event, got, ter)
-		}
-		if !strings.Contains(strings.ReplaceAll(r.EventCredits, " ", ""), "TDM(0)") {
-			t.Errorf("%s credits %q: TDM's 0 is not spelled out", event, r.EventCredits)
+		if got := scoringValueFor(r.EventCredits, "TER"); got != want[1] {
+			t.Errorf("%s credits in TER = %d, want %d", event, got, want[1])
 		}
 	}
-	// The client's own table carries the explicit zeros; the host's still has
-	// no PlayTime (end-of-match event), but BERSERKER's row does.
-	if countWireStringField(string(scoringDocument()), "EventCredits",
-		"TDM(0) : TE(0) : IVN(0) : POD_TDM(0) : BC(0) : TER(1) : TURBO_TDM(0)") != 1 {
-		t.Error("host document lacks BERSERKER's explicit-zero credits")
+	// BERSERKER's XP had no TER value in the export; the import spells it out
+	// as 0 so the client parses the rest of the row.
+	if r, _ := findOriginalScoringRow("RecentIncomingRawDamageXCloseEnemies"); !strings.Contains(strings.ReplaceAll(r.EventXP, " ", ""), "TER(0)") {
+		t.Errorf("BERSERKER XP %q lacks TER(0)", r.EventXP)
 	}
 }

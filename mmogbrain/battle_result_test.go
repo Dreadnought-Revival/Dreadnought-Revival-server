@@ -392,11 +392,12 @@ func TestEndOfMatchEventXP(t *testing.T) {
 	if _, err := database.Exec(`INSERT INTO matches(id, game_mode, map, battle_match_id, server_ready_at) VALUES('m1','TDM','Gorge','b1',?), ('m2','Onslaught','Gorge','b2',?)`, ready, ready); err != nil {
 		t.Fatal(err)
 	}
-	if xp, mode := endOfMatchEventXP(database, "b1"); mode != "TDM" || xp < 118 || xp > 122 {
-		t.Errorf("TDM: %d (%s), want 100 ribbon + 2 x 10 play-time ticks = 120", xp, mode)
+	// The final table: Match Finish 200 in both, PlayTime 40 XP per 30 s.
+	if xp, mode := endOfMatchEventXP(database, "b1"); mode != "TDM" || xp < 598 || xp > 642 {
+		t.Errorf("TDM: %d (%s), want 200 ribbon + 10 x 40 play-time ticks = 600", xp, mode)
 	}
-	if xp, mode := endOfMatchEventXP(database, "b2"); mode != "IVN" || xp < 108 || xp > 111 {
-		t.Errorf("Onslaught: %d (%s), want 100 + 1 x 10 = 110", xp, mode)
+	if xp, mode := endOfMatchEventXP(database, "b2"); mode != "IVN" || xp < 598 || xp > 642 {
+		t.Errorf("Onslaught: %d (%s), want 200 + 10 x 40 = 600", xp, mode)
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -228,10 +229,13 @@ func scoringDocumentFields(forClient bool) []byte {
 	}
 	b, stack = protocol.AppendObjectEnd(b, stack)
 
-	// GUESS: the multipliers look like percentages (the operator's fleet
-	// bonus is Recruit 100 / Veteran 125 / Legendary 150); they only shape the
-	// host's own XP/credit figures, which mmogbrain does not use. MaxScore is
-	// set far above any real score in case it is a cap.
+	if p := originalScoringParams(); p != nil {
+		return appendScoringParams(b, stack, p)
+	}
+	// GUESS (only without the final table): the multipliers look like
+	// percentages; they only shape the host's own XP/credit figures. Sent as
+	// int32, which the parser (0x2A75AB0: double, int64 or string) does not
+	// read, so they arrived as 0. MaxScore is set far above any real score.
 	b, stack = protocol.AppendObjectStart(b, stack, "ScoringParamsTable")
 	b = protocol.AppendStringField(b, "GMCode", "Default")
 	for _, f := range []struct {
@@ -282,7 +286,24 @@ func appendOriginalScoringRows(b []byte, stack []int, rows []originalScoringRow,
 		b = protocol.AppendStringField(b, "EventScore", r.EventScore)
 		b = protocol.AppendStringField(b, "EventXP", r.EventXP)
 		b = protocol.AppendStringField(b, "EventCredits", r.EventCredits)
-		b = protocol.AppendBoolField(b, "NotifyDuringMatch", r.EventVisibility > 0)
+		if r.NotifyDuringMatch != nil {
+			b = protocol.AppendBoolField(b, "NotifyDuringMatch", *r.NotifyDuringMatch != 0)
+		} else {
+			b = protocol.AppendBoolField(b, "NotifyDuringMatch", r.EventVisibility > 0)
+		}
+		// The final table's reward flags (scoring_original.go); the host's
+		// ProcessScoringReward multiplies an event's XP and credits by ship
+		// tier / veteran / premium only where its row says so.
+		for _, f := range []struct {
+			name string
+			v    *int
+		}{{"AssignXPToAllShips", r.AssignXPToAllShips}, {"ApplyVeteranMlt", r.ApplyVeteranMlt},
+			{"ApplyPremiumMlt", r.ApplyPremiumMlt}, {"ApplyTierBonus", r.ApplyTierBonus},
+			{"RewardCategory", r.RewardCategory}} {
+			if f.v != nil {
+				b = protocol.AppendStringField(b, f.name, strconv.Itoa(*f.v))
+			}
+		}
 		if r.RibbonName != "" {
 			b = protocol.AppendStringField(b, "RibbonName", nsLocText("DNScoringRibbon", r.Enum, r.RibbonName))
 			b = protocol.AppendStringField(b, "RibbonDesc", nsLocText("DNScoringRibbonDesc", r.Enum, r.RibbonDesc))
@@ -322,4 +343,60 @@ func battleScoringHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.Itoa(len(doc)))
 	_, _ = w.Write(doc)
+}
+
+// appendScoringParams writes the final table's ScoringParamsTable the way the
+// host's parser reads it (0x2A75740 -> 0x2A75AB0): every number as a numeric
+// string (its value reader takes double, int64 or a string through _wtoi --
+// not the int32 this file used to send), CrBuckets as a list of {Threshold,
+// CR}, and the GMMultipliers list of per-mode overrides of the same shape
+// (0x2A75740; the export has one, for BC, equal to the defaults).
+func appendScoringParams(b []byte, stack []int, p *scoringParams) []byte {
+	b, stack = protocol.AppendObjectStart(b, stack, "ScoringParamsTable")
+	b = appendScoringParamFields(b, &stack, "Default", p)
+	if len(p.GMMultipliers) > 0 {
+		b, stack = protocol.AppendArrayStart(b, stack, "GMMultipliers")
+		for _, raw := range p.GMMultipliers {
+			var gm struct {
+				scoringParams
+				GMCode string `json:"GMCode"`
+			}
+			if json.Unmarshal(raw, &gm) != nil || gm.GMCode == "" {
+				continue
+			}
+			b, stack = protocol.AppendUnnamedObjectStart(b, stack)
+			b = appendScoringParamFields(b, &stack, gm.GMCode, &gm.scoringParams)
+			b, stack = protocol.AppendObjectEnd(b, stack)
+		}
+		b, stack = protocol.AppendObjectEnd(b, stack)
+	}
+	b, _ = protocol.AppendObjectEnd(b, stack)
+	return b
+}
+
+func appendScoringParamFields(b []byte, stack *[]int, gmCode string, p *scoringParams) []byte {
+	b = protocol.AppendStringField(b, "GMCode", gmCode)
+	for _, f := range []struct {
+		name  string
+		value int
+	}{
+		{"XPTierMlt", p.XPTierMlt}, {"XPVeteranMlt", p.XPVeteranMlt}, {"XPPremiumMlt", p.XPPremiumMlt},
+		{"XPPremiumFreeXpPercentage", p.XPPremiumFreeXpPercentage}, {"XPPremiumShipXpPercentage", p.XPPremiumShipXpPercentage},
+		{"XPStandardFreeXpPercentage", p.XPStandardFreeXpPercentage}, {"XPStandardShipXpPercentage", p.XPStandardShipXpPercentage},
+		{"FXPRecrMlt", p.FXPRecrMlt}, {"FXPVetMlt", p.FXPVetMlt}, {"FXPLegMlt", p.FXPLegMlt},
+		{"CRVetMlt", p.CRVetMlt}, {"CRLegMlt", p.CRLegMlt}, {"MaxScore", p.MaxScore},
+	} {
+		b = protocol.AppendStringField(b, f.name, strconv.Itoa(f.value))
+	}
+	if len(p.CrBuckets) > 0 {
+		b, *stack = protocol.AppendArrayStart(b, *stack, "CrBuckets")
+		for _, c := range p.CrBuckets {
+			b, *stack = protocol.AppendUnnamedObjectStart(b, *stack)
+			b = protocol.AppendStringField(b, "Threshold", strconv.Itoa(c.Threshold))
+			b = protocol.AppendStringField(b, "CR", strconv.Itoa(c.CR))
+			b, *stack = protocol.AppendObjectEnd(b, *stack)
+		}
+		b, *stack = protocol.AppendObjectEnd(b, *stack)
+	}
+	return b
 }

@@ -70,8 +70,8 @@ func TestBattleResultRecordsRibbonsOnce(t *testing.T) {
 	if err := seedMmogPlayerState(database, pid); err != nil {
 		t.Fatal(err)
 	}
-	rampage, _ := scoringEventOrdinal("Rampage") // EventsForRibbon 2
-	url := "/battle/result?match=R1&pid=" + pid + "&team=1&final=1&kills=10&ev=" + strconv.Itoa(rampage) + ".2"
+	rampage, _ := scoringEventOrdinal("Rampage") // EventsForRibbon 1 in the final table (2 in 1.11.1)
+	url := "/battle/result?match=R1&pid=" + pid + "&team=1&final=1&kills=10&ev=" + strconv.Itoa(rampage) + ".1"
 	for i := 0; i < 2; i++ {
 		req := httptest.NewRequest(http.MethodGet, url, nil)
 		req.RemoteAddr = "127.0.0.1:5000"

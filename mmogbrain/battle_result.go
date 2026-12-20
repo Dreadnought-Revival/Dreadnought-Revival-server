@@ -92,6 +92,20 @@ type battleRewards struct {
 	// part like kill credits.
 	ribbonCredits int32
 	boosts        matchBoosts
+	// final is the live game's end-of-match rules (final_rewards.go), set
+	// when the scoring table has its ScoringParamsTable and the host reported
+	// event XP; nil keeps the formula above.
+	final *finalRules
+}
+
+// isFinal reports whether this result pays by the final rules.
+func (r battleRewards) isFinal() bool { return r.final != nil && r.final.params != nil && r.useEventXP }
+
+// freeXPPaid is the free XP a result's match pools pay: the counted total plus
+// the fleet free XP bonus lines (10, 11), which the client's total leaves out
+// of the match list (it adds them separately, 0x3FAFA0).
+func (p matchPools) freeXPPaid() int32 {
+	return p.freeXP.total() + p.freeXP[poolFreeXPFleetBonus] + p.freeXP[poolFreeXPFleetBoosted]
 }
 
 // matchBoosts is which player-specific boosters a result earns. Win and
@@ -264,6 +278,13 @@ func (p rewardPools) scaled(pct int32, want int32) rewardPools {
 // match's ship XP pools without the performance part, scaled to
 // unplayedShipXPPct.
 func (r battleRewards) unplayedShipPools(outcome string, fleetType int) rewardPools {
+	if r.isFinal() {
+		// Match Finish only (AssignXPToAllShips): the ships not flown scored
+		// nothing else.
+		var p rewardPools
+		p[xpPoolLayout.scoring], p[xpPoolLayout.base] = r.final.matchEndXP, r.final.matchEndXP
+		return p
+	}
 	base := r.poolsFor(outcome, 0, fleetType).shipXP
 	want := int32(math.Round(float64(base.total()) * float64(r.unplayedShipXPPct) / 100))
 	return base.scaled(r.unplayedShipXPPct, want)
@@ -296,6 +317,9 @@ func (r battleRewards) poolsFor(outcome string, kills int32, fleetType int) matc
 	if outcome == "win" {
 		baseCredits, baseXP = r.winCredits, r.winXP
 	}
+	if r.isFinal() {
+		return r.finalPoolsFor(outcome, fleetType)
+	}
 	xpPerf := r.killXP * kills
 	if r.useEventXP {
 		// All of it as base: the event XP is not split into a win/loss base
@@ -311,6 +335,23 @@ func (r battleRewards) poolsFor(outcome string, kills int32, fleetType int) matc
 		shipXP:  r.boost(xpBase, xpPerfScaled, boostedShipXP, outcome, fleetType, xpPoolLayout),
 		freeXP:  r.boost(freeBase, freePerf, boostedFreeXP, outcome, fleetType, xpPoolLayout),
 	}
+}
+
+// finalPoolsFor is poolsFor under the final rules (final_rewards.go): ship XP
+// is what the player scored, unscaled; credits the score's bucket times the
+// fleet multiplier plus the extra credits; free XP only the fleet bonus lines
+// (a hero's share is paid on its own list, heroRewards). Boosters on top.
+func (r battleRewards) finalPoolsFor(outcome string, fleetType int) matchPools {
+	crBase, crPerf := r.final.creditParts(fleetType)
+	p := matchPools{
+		credits: r.boost(crBase, crPerf, boostedCredits, outcome, fleetType, creditPoolLayout),
+		shipXP:  r.boost(r.eventXP, 0, boostedShipXP, outcome, fleetType, xpPoolLayout),
+	}
+	pct := float64(r.final.params.fleetFreeXPPct(fleetType)) / 100
+	scoring := p.shipXP[xpPoolLayout.scoring]
+	p.freeXP[poolFreeXPFleetBonus] = int32(math.Round(float64(scoring) * pct))
+	p.freeXP[poolFreeXPFleetBoosted] = int32(math.Round(float64(p.shipXP.total()-scoring) * pct))
+	return p
 }
 
 // scaledParts scales a base and a performance part, rounding their sum once
@@ -415,10 +456,33 @@ func battleResultHandler(w http.ResponseWriter, r *http.Request) {
 	if paidEventCR > 0 && os.Getenv("DN_REWARD_EVENT_CREDITS") != "0" {
 		rewards.ribbonCredits += paidEventCR
 	}
+	var playXP, playCR int32
 	if v := strings.TrimSpace(q.Get("event_xp")); v != "" && os.Getenv("DN_REWARD_EVENT_XP") != "0" {
 		eventXP = int32(num("event_xp"))
-		eomXP, scoringMode = endOfMatchEventXP(currentMmogPlayerStateDB(), match)
-		rewards = rewards.withEventXP(eventXP + eomXP + ribbonXP)
+		if params := originalScoringParams(); params != nil {
+			// The live game's final rules (final_rewards.go): play time with
+			// the flown ships' multipliers, Match Finish per fleet ship, the
+			// score's credit bucket. The host's own event credits replace the
+			// ones mmogbrain paid itself (tech caches are in its table now).
+			_, readyAt := matchModeAndStart(currentMmogPlayerStateDB(), match)
+			secs := 0
+			if !readyAt.IsZero() {
+				secs = int(time.Since(readyAt).Seconds())
+			}
+			playXP, playCR = playTimeReward(params, scoringMode, secs, flownShipInfos(res.pid, res.ships))
+			rewards.ribbonCredits = 0
+			rewards.final = &finalRules{
+				params:     params,
+				score:      int32(num("score")),
+				credits:    int32(num("event_credits")) + playCR + ribbonCR,
+				matchEndXP: matchEndRibbonXP(scoringMode),
+			}
+			eomXP = playXP
+			rewards = rewards.withEventXP(eventXP + playXP + ribbonXP)
+		} else {
+			eomXP, scoringMode = endOfMatchEventXP(currentMmogPlayerStateDB(), match)
+			rewards = rewards.withEventXP(eventXP + eomXP + ribbonXP)
+		}
 	}
 	// Elite Status, elite allies and First Win of the Day (boosters.go).
 	// Read before recordBattleResult: the store has one connection.
@@ -475,7 +539,8 @@ func battleResultHandler(w http.ResponseWriter, r *http.Request) {
 		"event_xp": eventXP, "eom_xp": eomXP, "scoring_mode": scoringMode, "events": q.Get("events"),
 		"event_credits": q.Get("event_credits"), "ribbons": ribbons, "ribbon_xp": ribbonXP, "ribbon_credits": ribbonCR, "paid_event_credits": paidEventCR,
 		"event_counts": scoringEventNames(eventCounts), "elite": boosts.elite, "elite_allies": boosts.eliteAllies,
-		"first_win": boosts.firstWin}).Info("battle result")
+		"first_win": boosts.firstWin, "final_rules": rewards.isFinal(), "score": q.Get("score"),
+		"play_xp": playXP, "play_credits": playCR}).Info("battle result")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = fmt.Fprintf(w, "outcome=%s\ncredits=%d\nxp=%d\nnew=%v\n", res.outcome, credits, xp, fresh)
 	// The same payout split into pools, for the end-of-match screen: the mod
@@ -485,7 +550,13 @@ func battleResultHandler(w http.ResponseWriter, r *http.Request) {
 	pools := rewards.poolsFor(res.outcome, res.kills, fleetType)
 	flown := flownFleetShipIDs(res.pid, res.ships)
 	shipPools := perFlownShipPools(pools.shipXP, len(flown))
-	hero := matchHeroRewards(res.pid, res.ships, fleetType, pools.shipXP)
+	if rewards.isFinal() {
+		// Match Finish on each flown ship's list (the unplayed ones get it in
+		// unplayed_ship_xp_pools).
+		shipPools[xpPoolLayout.scoring] += rewards.final.matchEndXP
+		shipPools[xpPoolLayout.base] += rewards.final.matchEndXP
+	}
+	hero := matchHeroRewards(res.pid, res.ships, fleetType, pools.shipXP, rewards.final)
 	if len(hero.order) > 0 {
 		logrus.WithFields(logrus.Fields{"match": match, "player": pid, "heroes": hero.order,
 			"flown_heroes": len(hero.ship), "free_xp": hero.freeXP}).Info("battle result: hero ship bonus")
@@ -541,12 +612,12 @@ func recordBattleResult(res battleResult, rewards battleRewards) (credits, xp in
 	// Resolved BEFORE the transaction: the store has one connection, and a
 	// query inside an open transaction waits for itself.
 	ships := flownShipIDs(res.pid, res.ships)
-	unplayed := unplayedFleetPawnIDs(res.pid, res.fleetType, ships)
+	unplayed := unplayedFleetPawnIDs(res.pid, res.fleetType, ships, rewards.isFinal())
 	unplayedXP := rewards.unplayedShipPools(res.outcome, res.fleetType).total()
 	// Hero ships (hero_ship_bonus.go): a flown hero keeps 70% of its share
 	// as ship XP, and every hero of the fleet adds free XP -- the same lists
 	// the end-of-match screen is sent.
-	hero := matchHeroRewards(res.pid, res.ships, res.fleetType, pools.shipXP)
+	hero := matchHeroRewards(res.pid, res.ships, res.fleetType, pools.shipXP, rewards.final)
 	heroShipXP := map[int32]int32{}
 	for pawn, key := range flownHeroPawns(res.pid, res.ships) {
 		heroShipXP[pawn] = hero.ship[key].total()
@@ -560,6 +631,9 @@ func recordBattleResult(res battleResult, rewards battleRewards) (credits, xp in
 				continue
 			}
 			gains[ship] += xp / int32(len(ships))
+			if rewards.isFinal() {
+				gains[ship] += rewards.final.matchEndXP // Match Finish, every fleet ship
+			}
 		}
 	}
 	for _, ship := range unplayed {
@@ -579,7 +653,7 @@ func recordBattleResult(res battleResult, rewards battleRewards) (credits, xp in
 	if n, _ := ins.RowsAffected(); n == 0 {
 		return credits, xp, nil, false, nil // already paid
 	}
-	if err := grantBattleRewards(tx, res.pid, credits, rankXP(pools.shipXP), xp, pools.freeXP.total()+hero.freeXP, ships, heroShipXP, unplayed, unplayedXP); err != nil {
+	if err := grantBattleRewards(tx, res.pid, credits, rankXP(pools.shipXP), xp, pools.freeXPPaid()+hero.freeXP, ships, heroShipXP, unplayed, unplayedXP); err != nil {
 		return 0, 0, nil, false, err
 	}
 	return credits, xp, gains, true, tx.Commit()
@@ -684,7 +758,7 @@ func battleFleetLoadouts(pid string, fleetType int) []mmogShipLoadoutSeed {
 
 // unplayedFleetPawnIDs is the fleet's ships that were not flown, by pawn id
 // (how player_ship_xp keys them), once each.
-func unplayedFleetPawnIDs(pid string, fleetType int, flown []int32) []int32 {
+func unplayedFleetPawnIDs(pid string, fleetType int, flown []int32, skipHeroes ...bool) []int32 {
 	skip := map[int32]bool{}
 	for _, id := range flown {
 		skip[id] = true
@@ -693,10 +767,28 @@ func unplayedFleetPawnIDs(pid string, fleetType int, flown []int32) []int32 {
 	for _, l := range battleFleetLoadouts(pid, fleetType) {
 		if id := l.ship.id; id != 0 && !skip[id] {
 			skip[id] = true
+			if len(skipHeroes) > 0 && skipHeroes[0] && isHeroFleetKey(fleetShipKey(l)) {
+				continue // a hero's Match Finish is free XP (heroRewards)
+			}
 			ids = append(ids, id)
 		}
 	}
 	return ids
+}
+
+// flownShipInfos is the tier and premium (hero) flag of each ship picked in a
+// match, for play time (final_rewards.go).
+func flownShipInfos(pid string, picked []string) []flownShipInfo {
+	var out []flownShipInfo
+	for _, id := range picked {
+		l, ok := battleLoadoutFor(pid, id)
+		if !ok {
+			continue
+		}
+		tier, _ := shipTierForIDChecked(l.loadoutID())
+		out = append(out, flownShipInfo{tier: tier, premium: isHeroFleetKey(fleetShipKey(l))})
+	}
+	return out
 }
 
 func fleetShipKey(l mmogShipLoadoutSeed) int32 {

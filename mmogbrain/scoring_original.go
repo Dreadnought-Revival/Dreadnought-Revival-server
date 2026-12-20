@@ -27,6 +27,16 @@ import (
 // GUESSED from TDM by the generator).
 //
 // Without the file the old operator-chosen table (pvpScoringTable) is served.
+//
+// REPLACED 2026-12-18 by the live game's final scoring config (operator
+// export "ScoringTable_final_2022", imported by scripts/import-scoring-2022.py):
+// 56 of 66 rows changed, PODTDMPickup got real values, and the file now carries
+// what the sheets lacked -- the per-row reward flags the host's row parser
+// reads (AssignXPToAllShips, ApplyVeteranMlt, ApplyPremiumMlt, ApplyTierBonus,
+// RewardCategory, NotifyDuringMatch) and the ScoringParamsTable ("params"):
+// the host applies the per-event multipliers and the score cap itself
+// (UYScoringEventComponent::ProcessScoringReward 0x42C550), mmogbrain the
+// end-of-match rules (battle_result.go). TURBO_TDM is TDM in the export too.
 
 type originalScoringRow struct {
 	EventName       string `json:"EventName"` // the table's own name ("FighterKill")
@@ -45,6 +55,46 @@ type originalScoringRow struct {
 	RibbonCredits   string `json:"RibbonCredits"`
 	SummaryCategory string `json:"SummaryCategory"`
 	GameModes       string `json:"GameModes"`
+	// Only in the final (2022) table; nil when absent (the old sheets).
+	NotifyDuringMatch  *int `json:"NotifyDuringMatch"`
+	AssignXPToAllShips *int `json:"AssignXPToAllShips"`
+	ApplyVeteranMlt    *int `json:"ApplyVeteranMlt"`
+	ApplyPremiumMlt    *int `json:"ApplyPremiumMlt"`
+	ApplyTierBonus     *int `json:"ApplyTierBonus"`
+	RewardCategory     *int `json:"RewardCategory"`
+}
+
+// scoringParams is the final table's ScoringParamsTable: percentages as the
+// host reads them (0x2A75AB0), e.g. XPTierMlt 20 = +20% XP per ship tier above
+// I, FXPRecrMlt 5 = free XP worth 5% of the match XP, CRVetMlt 50 = Veteran
+// fleet credits x1.5.
+type scoringParams struct {
+	XPTierMlt                  int `json:"XPTierMlt"`
+	XPVeteranMlt               int `json:"XPVeteranMlt"`
+	XPPremiumMlt               int `json:"XPPremiumMlt"`
+	XPPremiumShipXpPercentage  int `json:"XPPremiumShipXpPercentage"`
+	XPPremiumFreeXpPercentage  int `json:"XPPremiumFreeXpPercentage"`
+	XPStandardShipXpPercentage int `json:"XPStandardShipXpPercentage"`
+	XPStandardFreeXpPercentage int `json:"XPStandardFreeXpPercentage"`
+	FXPRecrMlt                 int `json:"FXPRecrMlt"`
+	FXPVetMlt                  int `json:"FXPVetMlt"`
+	FXPLegMlt                  int `json:"FXPLegMlt"`
+	CRVetMlt                   int `json:"CRVetMlt"`
+	CRLegMlt                   int `json:"CRLegMlt"`
+	MaxScore                   int `json:"MaxScore"`
+	CrBuckets                  []struct {
+		Threshold int `json:"Threshold"`
+		CR        int `json:"CR"`
+	} `json:"CrBuckets"`
+	GMMultipliers []json.RawMessage `json:"GMMultipliers"`
+}
+
+var originalScoringParamsValue *scoringParams
+
+// originalScoringParams is the final table's parameters, or nil (old file).
+func originalScoringParams() *scoringParams {
+	originalScoringTable()
+	return originalScoringParamsValue
 }
 
 var (
@@ -66,13 +116,15 @@ func originalScoringTable() []originalScoringRow {
 			return
 		}
 		var doc struct {
-			Rows []originalScoringRow `json:"rows"`
+			Rows   []originalScoringRow `json:"rows"`
+			Params *scoringParams       `json:"params"`
 		}
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			logrus.WithError(err).Warn("scoring: original table unreadable; serving the old operator table")
 			return
 		}
 		originalScoringRows = append(doc.Rows, laterScoringRows(doc.Rows)...)
+		originalScoringParamsValue = doc.Params
 	})
 	return originalScoringRows
 }

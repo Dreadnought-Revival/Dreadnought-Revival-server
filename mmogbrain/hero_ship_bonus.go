@@ -78,8 +78,18 @@ func perFlownShipPools(match rewardPools, flown int) rewardPools {
 // heroRewards: match is the result's ship XP lists (matchPools.shipXP),
 // perShip one flown ship's (perFlownShipPools), fleet and flown the fleet's
 // and the flown ships' fleet ship ids.
-func heroRewards(match, perShip rewardPools, fleet, flown []int32) heroXP {
+//
+// REPLACED 2026-12-18 when final is set (the live game's final rules,
+// final_rewards.go): a premium ship's XP goes XPPremiumShipXpPercentage (0) %
+// to the ship and XPPremiumFreeXpPercentage (100) % to free XP, and every hero
+// of the fleet -- flown or idle -- also earns its Match Finish XP as free XP.
+// No hero fleet bonus: the fleet free XP bonus is the match's own
+// (finalPoolsFor). The 2018 rule below stays for the old formula.
+func heroRewards(match, perShip rewardPools, fleet, flown []int32, final ...*finalRules) heroXP {
 	h := heroXP{ship: map[int32]rewardPools{}, free: map[int32]rewardPools{}}
+	if len(final) > 0 && final[0] != nil && final[0].params != nil {
+		return heroRewardsFinal(h, perShip, fleet, flown, final[0])
+	}
 	pct := func(v int32, p int32) int32 { return int32(math.Round(float64(v) * float64(p) / 100)) }
 	scoring := match[xpPoolLayout.scoring]
 	bonus := pct(scoring, heroFleetBonusPct)
@@ -118,6 +128,35 @@ func heroRewards(match, perShip rewardPools, fleet, flown []int32) heroXP {
 	return h
 }
 
+func heroRewardsFinal(h heroXP, perShip rewardPools, fleet, flown []int32, f *finalRules) heroXP {
+	isFlown := map[int32]bool{}
+	for _, k := range flown {
+		isFlown[k] = true
+	}
+	shipPct := int32(f.params.XPPremiumShipXpPercentage)
+	freePct := int32(f.params.XPPremiumFreeXpPercentage)
+	for _, key := range fleet {
+		if !isHeroFleetKey(key) {
+			continue
+		}
+		if _, dup := h.free[key]; dup {
+			continue
+		}
+		var free rewardPools
+		if isFlown[key] {
+			total := perShip.total()
+			h.ship[key] = perShip.scaled(shipPct, int32(math.Round(float64(total)*float64(shipPct)/100)))
+			free = perShip.scaled(freePct, int32(math.Round(float64(total)*float64(freePct)/100)))
+		}
+		free[xpPoolLayout.scoring] += f.matchEndXP
+		free[xpPoolLayout.base] += f.matchEndXP
+		h.free[key] = free
+		h.order = append(h.order, key)
+		h.freeXP += free.total()
+	}
+	return h
+}
+
 // listsCSV is "id:p0,...,p12;id:..." for battle-server-mod, in fleet order.
 func (h heroXP) listsCSV(lists map[int32]rewardPools) string {
 	var parts []string
@@ -131,9 +170,9 @@ func (h heroXP) listsCSV(lists map[int32]rewardPools) string {
 
 // matchHeroRewards is heroRewards for a result: the fleet of the match's
 // fleet type and the ships the player picked.
-func matchHeroRewards(pid string, picked []string, fleetType int, match rewardPools) heroXP {
+func matchHeroRewards(pid string, picked []string, fleetType int, match rewardPools, final ...*finalRules) heroXP {
 	flown := flownFleetShipIDs(pid, picked)
-	return heroRewards(match, perFlownShipPools(match, len(flown)), battleFleetShipIDs(pid, fleetType), flown)
+	return heroRewards(match, perFlownShipPools(match, len(flown)), battleFleetShipIDs(pid, fleetType), flown, final...)
 }
 
 // flownHeroPawns maps the pawn id of each flown hero (how player_ship_xp
