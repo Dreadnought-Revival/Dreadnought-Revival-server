@@ -485,4 +485,6 @@ Open work is in the [issues](https://github.com/Dreadnought-Revival/Dreadnought-
 
 Apache License 2.0 — see [LICENSE](LICENSE).
 
-This covers the server code in this repository. It does **not** cover the contents of `data/`, which are extracted from the game and belong to their original owner; they are included on a fan-preservation basis. No game code or assets are distributed here — you need your own copy of Dreadnought.
+This covers the server code in this repository. It does **not** cover the contents of `data/`, which are extracted from the game and belong to Rocketry Games, Inc., the holder of the Dreadnought IP; they are used with its permission. No game code is distributed here — you need your own copy of Dreadnought.
+
+Dreadnought imagery © Rocketry Games, Inc. Used with permission. All rights reserved.
