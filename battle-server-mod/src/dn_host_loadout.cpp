@@ -1322,6 +1322,8 @@ static void NpcAiStartTick(uint8_t *gm);
 static void BotTuneTick(uint8_t *gm);
 static void BotTacticsTick(uint8_t *gm);
 static void PathStatsTick(uint8_t *gm);
+static void StuckBotsTick(uint8_t *gm);
+static void FocusFireTick(uint8_t *gm);
 
 static bool ClassChainContains(UObjectMin *obj, const char *needle);
 
@@ -1415,6 +1417,8 @@ static void __fastcall HookGameModeTimer(void *gameMode) {
   PlayersTick(gm);
   BotTacticsTick(gm);
   PathStatsTick(gm);
+  StuckBotsTick(gm);
+  FocusFireTick(gm);
   EscalationTick(gm);
   ClassTimeTick(gm);
   SpeedCheckTick(gm);
@@ -12106,6 +12110,41 @@ static UObjectMin *FitAbilityClass(const char *family) {
   return nullptr;
 }
 
+// ...and per bot: bots carry different levels of one module, so the class must
+// come from THIS bot's fit (2026-12-15 11:59: "ship has X_BP_C, ours X_T5" --
+// the per-family memory held another bot's module). Keyed by the pawn the fit
+// was for (0x254B40's last argument; the controller's pawn at +0x3C8).
+static struct {
+  void *pawn;
+  UObjectMin *cls[4];
+} g_pawnFit[128];
+static int g_pawnFitNext = 0;
+static void RememberPawnFit(void *pawn, UObjectMin *const cls[4]) {
+  int slot = -1;
+  for (int i = 0; i < 128 && slot < 0; ++i)
+    if (g_pawnFit[i].pawn == pawn)
+      slot = i;
+  if (slot < 0)
+    slot = g_pawnFitNext++ % 128;
+  g_pawnFit[slot].pawn = pawn;
+  memcpy(g_pawnFit[slot].cls, cls, sizeof g_pawnFit[slot].cls);
+}
+static UObjectMin *PawnFitClass(void *pawn, const char *family) {
+  if (!pawn)
+    return nullptr;
+  for (int i = 0; i < 128; ++i)
+    if (g_pawnFit[i].pawn == pawn) {
+      for (UObjectMin *c : g_pawnFit[i].cls) {
+        char f[112];
+        AbilityFamily(c ? NameText(c->Name) : nullptr, f, sizeof f);
+        if (c && !strcmp(f, family))
+          return c;
+      }
+      return nullptr;
+    }
+  return nullptr;
+}
+
 static const FireRuleEntry *FireRuleFor(const char *family) {
   for (int pass = 0; pass < 2 && family; ++pass) {
     for (int i = 0; i < g_fireRuleCount; ++i)
@@ -12153,6 +12192,81 @@ static void LoadRuleSource(UObjectMin *uclass, const char *path) {
        added, g_fireRuleCount);
 }
 
+
+// The same for the controller's FIRST check: AYNPCAIController::Possess
+// (0x295840, vtable +0x668, called by the spawn 0x2693A0 right after +0x640)
+// runs the identical match on the controller's own copy of its rules (+0x860,
+// made when it was constructed), not through 0x29C5F0 (2026-12-15 12:22: 172
+// warnings left, while the 0x29C5F0 diagnostic found no miss). Before it runs,
+// that copy is replaced -- through the engine's own TArray<FYAIFireAbility>
+// assignment 0x278980, so the engine owns the new array -- by itself plus a
+// rule for each module fitted to this controller's pawn that it has no exact
+// rule for.
+#define RVA_NPC_POSSESS_RULES 0x295840 // prologue chunk 0x295840-0x295850 (+ chained), vtable +0x668
+#define RVA_FIRE_RULES_ASSIGN 0x278980 // 0x278980-0x278996: TArray<FYAIFireAbility>::operator=(dst, src)
+typedef void(__fastcall *tNpcPossessRules)(void *ctrl, void *arg);
+static tNpcPossessRules g_origNpcPossessRules = nullptr;
+
+static void __fastcall HookNpcPossessRules(void *ctrlArg, void *arg) {
+  static uint8_t s_buf[64 * FIRE_RULE_SIZE];
+  __try {
+    uint8_t *ctrl = (uint8_t *)ctrlArg;
+    void *pawn = ctrl && IsReadable(ctrl + OFF_CONTROLLER_PAWN, 8) ? *(void **)(ctrl + OFF_CONTROLLER_PAWN) : nullptr;
+    int slot = -1;
+    for (int i = 0; pawn && i < 128 && slot < 0; ++i)
+      if (g_pawnFit[i].pawn == pawn)
+        slot = i;
+    for (int i = 0; slot < 0 && arg && i < 128; ++i) // the spawn passes the pawn too (0x2693A0)
+      if (g_pawnFit[i].pawn == arg)
+        slot = i;
+    if (slot >= 0 && IsReadable(ctrl + OFF_CTRL_FIRE_RULES, 0x10)) {
+      uint8_t *rules = *(uint8_t **)(ctrl + OFF_CTRL_FIRE_RULES);
+      int n = *(int32_t *)(ctrl + OFF_CTRL_FIRE_RULES + 8);
+      if (n >= 0 && n + 4 <= 64 && (n == 0 || (rules && IsReadable(rules, (size_t)n * FIRE_RULE_SIZE)))) {
+        if (n > 0)
+          memcpy(s_buf, rules, (size_t)n * FIRE_RULE_SIZE);
+        int total = n;
+        for (UObjectMin *fit : g_pawnFit[slot].cls) {
+          if (!fit)
+            continue;
+          char fam[112];
+          AbilityFamily(NameText(fit->Name), fam, sizeof fam);
+          const uint8_t *tmpl = nullptr;
+          bool exact = false;
+          for (int i = 0; i < n && !exact; ++i) {
+            UObjectMin *rc = *(UObjectMin **)(rules + (size_t)i * FIRE_RULE_SIZE + 0x10);
+            exact = rc == fit;
+            char rf[112];
+            AbilityFamily(rc && IsReadable(rc, sizeof(UObjectMin)) ? NameText(rc->Name) : nullptr, rf, sizeof rf);
+            if (!tmpl && rf[0] && !strcmp(rf, fam))
+              tmpl = rules + (size_t)i * FIRE_RULE_SIZE;
+          }
+          const FireRuleEntry *lib = FireRuleFor(fam);
+          if (exact || (!tmpl && !lib))
+            continue;
+          uint8_t *r = s_buf + (size_t)total * FIRE_RULE_SIZE;
+          memcpy(r, tmpl ? tmpl : lib->rule, FIRE_RULE_SIZE);
+          *(UObjectMin **)(r + 0x10) = fit;
+          ++total;
+        }
+        if (total > n) {
+          struct {
+            uint8_t *data;
+            int32_t num, max;
+          } src = {s_buf, total, total};
+          ((void *(__fastcall *)(void *, void *))(g_base + RVA_FIRE_RULES_ASSIGN))(ctrl + OFF_CTRL_FIRE_RULES, &src);
+          static int s_logged = 0;
+          if (s_logged++ < 20)
+            Logf("ability rules: possess -- %s gets %d rule(s) for its fitted modules", ClassNameOf(ctrl), total - n);
+        }
+      }
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("ability rules: EXCEPTION 0x%08X before possess; the controller's own rules", GetExceptionCode());
+  }
+  g_origNpcPossessRules(ctrlArg, arg);
+}
+
 typedef void(__fastcall *tAssignControllerRules)(void *ctrl, void *cls);
 static tAssignControllerRules g_origAssignControllerRules = nullptr;
 
@@ -12186,9 +12300,31 @@ static void __fastcall HookAssignControllerRules(void *ctrlArg, void *clsArg) {
             // written for its own module's level (X_T1) and capping only
             // lowers a level, so it never matches a player's X_T3 (2026-12-15
             // 11:30, tier III bots: 800 warnings, 2-3 of 4 modules in use).
-            UObjectMin *fitCls = FitAbilityClass(fam);
-            if (!fitCls)
+            void *botPawn = IsReadable(ctrl + OFF_CONTROLLER_PAWN, 8) ? *(void **)(ctrl + OFF_CONTROLLER_PAWN) : nullptr;
+            UObjectMin *fitCls = PawnFitClass(botPawn, fam);
+            if (!fitCls) {
+              // The bot's own module. Only when the assigned controller has no
+              // rule for its family at all -- the behaviour tree hands e.g. a
+              // Dreadnought the Artillery Flee controller (VH_TDM_
+              // SniperLightHunter_Flee, 42 warnings on 2026-12-15 13:19, 64 on
+              // 12-14 before any player fits): a library rule with the ship's
+              // own class (own modules are already at the bot's tier).
+              bool anyFamily = false;
+              for (int i = 0; i < n && !anyFamily; ++i) {
+                UObjectMin *rc = *(UObjectMin **)(rules + (size_t)i * FIRE_RULE_SIZE + 0x10);
+                char rf[112];
+                AbilityFamily(rc && IsReadable(rc, sizeof(UObjectMin)) ? NameText(rc->Name) : nullptr, rf, sizeof rf);
+                anyFamily = rf[0] && !strcmp(rf, fam);
+              }
+              const FireRuleEntry *own = anyFamily ? nullptr : FireRuleFor(fam);
+              if (!own)
+                continue;
+              uint8_t *r = s_buf + (size_t)total * FIRE_RULE_SIZE;
+              memcpy(r, own->rule, FIRE_RULE_SIZE);
+              *(UObjectMin **)(r + 0x10) = ab;
+              ++total;
               continue;
+            }
             const uint8_t *tmpl = nullptr;
             bool exact = false;
             for (int i = 0; i < n && !exact; ++i) {
@@ -12262,7 +12398,9 @@ static void __fastcall HookAssignControllerRules(void *ctrlArg, void *clsArg) {
           if (!found && ship[k] && s_missLogged++ < 40)
             Logf("ability rules: %s still has no rule for %s (live rule of that family: %s; ours: %s)",
                  NameText(((UObjectMin *)clsArg)->Name), NameText(ship[k]->Name), same[0] ? same : "none",
-                 FitAbilityClass(fam) ? NameText(FitAbilityClass(fam)->Name) : "none");
+                 PawnFitClass(IsReadable(ctrl + OFF_CONTROLLER_PAWN, 8) ? *(void **)(ctrl + OFF_CONTROLLER_PAWN) : nullptr, fam)
+                     ? NameText(PawnFitClass(*(void **)(ctrl + OFF_CONTROLLER_PAWN), fam)->Name)
+                     : "none");
         }
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -12271,6 +12409,7 @@ static void __fastcall HookAssignControllerRules(void *ctrlArg, void *clsArg) {
 
 static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, void *a3, void *a4, void *a5, void *pawn) {
   uint8_t saved[NPC_DATA_ENTRY_SIZE];
+  UObjectMin *fitAb[4] = {};
   uint8_t *entry = nullptr;
   __try {
     uint8_t *scene = (uint8_t *)sceneArg;
@@ -12332,6 +12471,7 @@ static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, vo
         char v[512], row[16] = "?";
         FieldValue(body, "row", row, sizeof row);
         int items = 0, itemsOffered = 0, skins = 0, skinsOffered = 0, ownModules = 0;
+        memset(fitAb, 0, sizeof fitAb);
         // The controllers whose fire rules cover the player's modules.
         for (const char *line = body; line && *line;) {
           const char *end = strchr(line, '\n');
@@ -12389,6 +12529,8 @@ static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, vo
               continue;
             }
             RememberFitAbility(fam, cls);
+            if (k.off >= 0x28 && k.off <= 0x40)
+              fitAb[(k.off - 0x28) / 8] = cls;
           }
           if (cls && ClassHasAncestorNamed(cls, k.kind)) {
             *(UObjectMin **)(entry + k.off) = cls;
@@ -12453,6 +12595,8 @@ static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, vo
     entry = nullptr;
   }
   g_origBotFitFromDataset(sceneArg, shipId, a3, a4, a5, pawn);
+  if (entry && (fitAb[0] || fitAb[1] || fitAb[2] || fitAb[3]))
+    RememberPawnFit(pawn, fitAb);
   if (entry)
     memcpy(entry, saved, sizeof saved);
 }
@@ -12594,6 +12738,316 @@ static void PathStatsTick(uint8_t *gm) {
          a.requests, a.requests ? (double)a.asked / a.requests : 0.0, a.answered, a.timedOut, a.noClient, t.requests,
          t.answered, t.timedOut, t.noClient, t.localMarked);
   memset(&a, 0, sizeof a);
+}
+
+// ---------------------------------------------------------------------------
+// Stuck bots (phase 3 of the bot work, 2026-12-16): measured, not changed.
+//
+// Every 5 s the position of every living bot (NPC controller with a pawn).
+// A bot counts as stuck when it moved less than 2000 units (20 m) over the
+// last 20 s, not counting its first 30 s (arrival from orbit). Each episode is
+// logged once when it starts (ship, controller, position) and once when it
+// ends (moving again, or the pawn gone); every 60 s a summary per ship class.
+// GUESS: the thresholds. Artillery may hold still on purpose, so classes are
+// reported apart rather than any being left out.
+#define STUCK_SAMPLE_MS 5000
+#define STUCK_WINDOW 5 // samples = 20 s
+#define STUCK_MIN_MOVE 2000.0f
+struct StuckTrack {
+  void *pawn;
+  float pos[STUCK_WINDOW][3];
+  int count;
+  DWORD firstSeen, stuckSince;
+  bool seen, stuck;
+  int cls; // 0 Dreadnought .. 4 Destroyer, -1 unknown
+};
+static StuckTrack g_stuck[256];
+static void *g_stuckGm = nullptr;
+static struct {
+  int episodes, stuckSamples[5], aliveSamples[5];
+} g_stuckMin, g_stuckMatch;
+
+static int PawnClassIndex(const char *n) {
+  if (!n)
+    return -1;
+  if (strstr(n, "Dread"))
+    return 0;
+  if (strstr(n, "Scout"))
+    return 1;
+  if (strstr(n, "Sniper"))
+    return 2;
+  if (strstr(n, "Support"))
+    return 3;
+  if (strstr(n, "Assault"))
+    return 4;
+  return -1;
+}
+
+static void StuckBotsTick(uint8_t *gm) {
+  static DWORD s_last = 0, s_lastSummary = 0;
+  DWORD now = GetTickCount();
+  if (g_stuckGm != gm) {
+    g_stuckGm = gm;
+    memset(g_stuck, 0, sizeof g_stuck);
+    memset(&g_stuckMatch, 0, sizeof g_stuckMatch);
+    memset(&g_stuckMin, 0, sizeof g_stuckMin);
+    s_lastSummary = now;
+  }
+  if (s_last && now - s_last < STUCK_SAMPLE_MS)
+    return;
+  s_last = now;
+  __try {
+    void *npcCls = *(void **)(g_base + OFF_CLASSPTR_NPC_AI_CONTROLLER);
+    FUObjectArrayMin *arr = GObjects();
+    if (!npcCls || !arr || !arr->Objects)
+      return;
+    for (auto &t : g_stuck)
+      t.seen = false;
+    for (int i = 0; i < arr->NumElements; ++i) {
+      UObjectMin *o = arr->Objects[i].Object;
+      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) || !o->Class ||
+          !ClassIsAncestor(o->Class, npcCls))
+        continue;
+      uint8_t *ctrl = (uint8_t *)o;
+      void *pawn = IsReadable(ctrl + OFF_CONTROLLER_PAWN, 8) ? *(void **)(ctrl + OFF_CONTROLLER_PAWN) : nullptr;
+      float p[3];
+      if (!pawn || !ActorLocation(pawn, p))
+        continue;
+      StuckTrack *t = nullptr;
+      for (auto &x : g_stuck)
+        if (x.pawn == pawn) {
+          t = &x;
+          break;
+        }
+      if (!t)
+        for (auto &x : g_stuck)
+          if (!x.pawn) {
+            memset(&x, 0, sizeof x);
+            x.pawn = pawn;
+            x.firstSeen = now;
+            x.cls = PawnClassIndex(ClassNameOf(pawn));
+            t = &x;
+            break;
+          }
+      if (!t)
+        continue;
+      t->seen = true;
+      memmove(t->pos[1], t->pos[0], sizeof(float) * 3 * (STUCK_WINDOW - 1));
+      memcpy(t->pos[0], p, sizeof p);
+      if (t->count < STUCK_WINDOW)
+        ++t->count;
+      if (t->cls >= 0)
+        ++g_stuckMin.aliveSamples[t->cls];
+      if (t->count < STUCK_WINDOW || now - t->firstSeen < 30000)
+        continue;
+      float *a = t->pos[STUCK_WINDOW - 1], dx = p[0] - a[0], dy = p[1] - a[1], dz = p[2] - a[2];
+      bool still = dx * dx + dy * dy + dz * dz < STUCK_MIN_MOVE * STUCK_MIN_MOVE;
+      if (still && t->cls >= 0)
+        ++g_stuckMin.stuckSamples[t->cls];
+      if (still && !t->stuck) {
+        t->stuck = true;
+        t->stuckSince = now;
+        ++g_stuckMin.episodes;
+        Logf("bot stuck: %s (controller %s) at %.0f %.0f %.0f -- moved %.0f in 20 s", ClassNameOf(pawn), ClassNameOf(ctrl),
+             p[0], p[1], p[2], sqrtf(dx * dx + dy * dy + dz * dz));
+      } else if (!still && t->stuck) {
+        t->stuck = false;
+        Logf("bot stuck: %s moving again after %lu s (at %.0f %.0f %.0f)", ClassNameOf(pawn),
+             (unsigned long)((now - t->stuckSince) / 1000 + 20), p[0], p[1], p[2]);
+      }
+    }
+    for (auto &t : g_stuck)
+      if (t.pawn && !t.seen) {
+        if (t.stuck)
+          Logf("bot stuck: pawn %p gone after %lu s stuck (destroyed or respawned)", t.pawn,
+               (unsigned long)((now - t.stuckSince) / 1000 + 20));
+        memset(&t, 0, sizeof t);
+      }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("bot stuck: EXCEPTION 0x%08X while sampling; measurement paused", GetExceptionCode());
+    s_last = now + 60000;
+  }
+  if (now - s_lastSummary >= 60000) {
+    s_lastSummary = now;
+    auto &m = g_stuckMin, &t = g_stuckMatch;
+    int alive = 0, stuck = 0;
+    for (int c = 0; c < 5; ++c) {
+      t.aliveSamples[c] += m.aliveSamples[c], t.stuckSamples[c] += m.stuckSamples[c];
+      alive += m.aliveSamples[c], stuck += m.stuckSamples[c];
+    }
+    t.episodes += m.episodes;
+    if (alive)
+      Logf("bot movement: last minute %d bot samples, %d stuck (%.0f%%) -- Dreadnought %d/%d, Corvette %d/%d, Artillery %d/%d, "
+           "Tactical %d/%d, Destroyer %d/%d stuck/alive; new episodes %d (match %d)",
+           alive, stuck, 100.0 * stuck / alive, m.stuckSamples[0], m.aliveSamples[0], m.stuckSamples[1], m.aliveSamples[1],
+           m.stuckSamples[2], m.aliveSamples[2], m.stuckSamples[3], m.aliveSamples[3], m.stuckSamples[4],
+           m.aliveSamples[4], m.episodes, t.episodes);
+    memset(&m, 0, sizeof m);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Focus fire (phase 4 of the bot work, 2026-12-16; Team Deathmatch and Turbo
+// TDM).
+//
+// The game steers a bot's guns with AYNPCAIController::SetFavorWeaponFireAtPawn
+// (exec "SetFavorWeaponFireAtPawn", body 0x29BD60(ctrl, pawn, reset): writes
+// m_weaponFavorTarget +0xAE0, and with reset sets +0x9DC = -1 to retarget at
+// once); 64 of the cooked controller blueprints call it, the standard TDM bots
+// among them. Where the game READS it was not found (no other code addresses
+// +0xAE0 directly), so whether it changes what a bot shoots is for a played
+// match to show.
+//
+// Every 2 s, per team: an enemy ship (player or bot) below 35% hull that at
+// least two of the team's bots are within 30,000 units of becomes their
+// favoured target -- finishing a damaged ship instead of spreading fire. Bots
+// further away, and every bot once the target is dead, healed or out of range,
+// get back what they had (cleared only if the favour is still ours, so a
+// blueprint's own choice is never overwritten twice). GUESS: 35% and 30,000.
+#define RVA_SET_FAVOR_WEAPON_TARGET 0x29BD60 // 0x29BD60-0x29BDAD (ctrl, pawn, char reset)
+#define OFF_CTRL_WEAPON_FAVOR 0xAE0
+#define OFF_PAWN_HEALTH_COMPONENT 0x9A8
+#define OFF_HEALTH_CURRENT 0x1D8
+#define OFF_HEALTH_MAX 0x1E0
+#define FOCUS_HEALTH 0.35f
+#define FOCUS_RANGE 30000.0f
+typedef void(__fastcall *tSetFavorWeapon)(void *ctrl, void *pawn, char reset);
+static struct {
+  void *ctrl, *target;
+} g_focusSet[256];
+static void *g_focusGm = nullptr, *g_focusTarget[3];
+static int g_focusDecisions = 0;
+
+static bool PawnHealth(void *pawn, float *frac) {
+  uint8_t *hc = IsReadable((uint8_t *)pawn + OFF_PAWN_HEALTH_COMPONENT, 8)
+                    ? *(uint8_t **)((uint8_t *)pawn + OFF_PAWN_HEALTH_COMPONENT) : nullptr;
+  if (!hc || !IsReadable(hc + OFF_HEALTH_MAX, 4))
+    return false;
+  float cur = *(float *)(hc + OFF_HEALTH_CURRENT), max = *(float *)(hc + OFF_HEALTH_MAX);
+  if (!(max > 0.0f) || cur <= 0.0f)
+    return false;
+  *frac = cur / max;
+  return true;
+}
+
+static void FocusFireTick(uint8_t *gm) {
+  static DWORD s_last = 0;
+  DWORD now = GetTickCount();
+  if (s_last && now - s_last < 2000)
+    return;
+  s_last = now;
+  if (g_focusGm != gm) {
+    g_focusGm = gm;
+    memset(g_focusSet, 0, sizeof g_focusSet);
+    memset(g_focusTarget, 0, sizeof g_focusTarget);
+    g_focusDecisions = 0;
+  }
+  __try {
+    uint8_t *gs = IsReadable(gm + OFF_GM_GAMESTATE, 8) ? *(uint8_t **)(gm + OFF_GM_GAMESTATE) : nullptr;
+    int type = gs && IsReadable(gs + OFF_GS_GAME_MODE_TYPE, 1) ? gs[OFF_GS_GAME_MODE_TYPE] : -1;
+    if (type != YGMT_TDM && type != YGMT_TURBO_TDM)
+      return;
+    void *npcCls = *(void **)(g_base + OFF_CLASSPTR_NPC_AI_CONTROLLER);
+    FUObjectArrayMin *arr = GObjects();
+    if (!npcCls || !arr || !arr->Objects)
+      return;
+    // The engine's PlayerController class, found once by name among the
+    // classes; after that only pointer comparisons.
+    static void *s_pcClass = nullptr;
+    if (!s_pcClass) {
+      UObjectMin *uclass = ResolveUClassClass();
+      for (int i = 0; i < arr->NumElements && uclass && !s_pcClass; ++i) {
+        UObjectMin *o = arr->Objects[i].Object;
+        if (o && o->Class == uclass) {
+          const char *nm = NameText(o->Name);
+          if (nm && !strcmp(nm, "PlayerController"))
+            s_pcClass = o;
+        }
+      }
+      if (!s_pcClass)
+        return;
+    }
+    // Every ship: bots through their controllers, players through theirs.
+    struct Ship {
+      void *pawn, *ctrl; // ctrl only for bots
+      int team;
+      float pos[3], health;
+    } ships[96];
+    int n = 0;
+    for (int i = 0; i < arr->NumElements && n < 96; ++i) {
+      UObjectMin *o = arr->Objects[i].Object;
+      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) || !o->Class)
+        continue;
+      bool bot = ClassIsAncestor(o->Class, npcCls);
+      if (!bot && !ClassIsAncestor(o->Class, s_pcClass))
+        continue;
+      void *pawn = IsReadable((uint8_t *)o + OFF_CONTROLLER_PAWN, 8) ? *(void **)((uint8_t *)o + OFF_CONTROLLER_PAWN) : nullptr;
+      Ship &sh = ships[n];
+      if (!pawn || !ActorLocation(pawn, sh.pos) || !PawnHealth(pawn, &sh.health) || !(sh.team = ShipTeam(pawn)))
+        continue;
+      sh.pawn = pawn;
+      sh.ctrl = bot ? o : nullptr;
+      ++n;
+    }
+    tSetFavorWeapon setFavor = (tSetFavorWeapon)(g_base + RVA_SET_FAVOR_WEAPON_TARGET);
+    auto inRange = [&](const Ship &a, const Ship &b) {
+      float dx = a.pos[0] - b.pos[0], dy = a.pos[1] - b.pos[1], dz = a.pos[2] - b.pos[2];
+      return dx * dx + dy * dy + dz * dz < FOCUS_RANGE * FOCUS_RANGE;
+    };
+    for (int team = 1; team <= 2; ++team) {
+      int best = -1, bestCount = 0;
+      for (int t = 0; t < n; ++t) {
+        if (ships[t].team == team || ships[t].health >= FOCUS_HEALTH)
+          continue;
+        int count = 0;
+        for (int b = 0; b < n; ++b)
+          if (ships[b].ctrl && ships[b].team == team && inRange(ships[b], ships[t]))
+            ++count;
+        if (count >= 2 && (count > bestCount || (count == bestCount && ships[t].health < ships[best].health)))
+          best = t, bestCount = count;
+      }
+      void *target = best >= 0 ? ships[best].pawn : nullptr;
+      if (target != g_focusTarget[team]) {
+        g_focusTarget[team] = target;
+        if (target) {
+          ++g_focusDecisions;
+          Logf("focus fire: team %d -> %s (%s, %.0f%% hull), %d bots in range (decision %d)", team, ClassNameOf(target),
+               ships[best].ctrl ? "bot" : "player", ships[best].health * 100.0f, bestCount, g_focusDecisions);
+        }
+      }
+      for (int b = 0; b < n; ++b) {
+        if (!ships[b].ctrl || ships[b].team != team)
+          continue;
+        void *want = target && inRange(ships[b], ships[best]) ? target : nullptr;
+        int slot = -1, free = -1;
+        for (int k = 0; k < 256; ++k) {
+          if (g_focusSet[k].ctrl == ships[b].ctrl)
+            slot = k;
+          else if (free < 0 && !g_focusSet[k].ctrl)
+            free = k;
+        }
+        void *had = slot >= 0 ? g_focusSet[slot].target : nullptr;
+        if (want == had)
+          continue;
+        if (want) {
+          setFavor(ships[b].ctrl, want, 1);
+          if (slot < 0)
+            slot = free;
+          if (slot >= 0)
+            g_focusSet[slot].ctrl = ships[b].ctrl, g_focusSet[slot].target = want;
+        } else if (slot >= 0) {
+          // Release only our own favour: the blueprint may have set another.
+          UObjectMin *cur = WeakObject((int32_t *)((uint8_t *)ships[b].ctrl + OFF_CTRL_WEAPON_FAVOR));
+          if (cur == (UObjectMin *)had)
+            setFavor(ships[b].ctrl, nullptr, 0);
+          g_focusSet[slot].ctrl = g_focusSet[slot].target = nullptr;
+        }
+      }
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("focus fire: EXCEPTION 0x%08X; paused for a minute", GetExceptionCode());
+    s_last = now + 60000;
+  }
 }
 
 static void InstallSwitchedHook(const char *what, uintptr_t rva, void *detour,
@@ -13354,6 +13808,8 @@ static DWORD WINAPI Startup(LPVOID) {
                       (void *)&HookDnAvailableClients, (void **)&g_origDnAvailableClients);
   InstallSwitchedHook("bot paths: results (0x28C430, answered / timed out counted)", RVA_DN_TAKE_PATH_RESULT,
                       (void *)&HookDnTakePathResult, (void **)&g_origDnTakePathResult);
+  InstallSwitchedHook("ability rules at possess (0x295840: fire rules for the fitted modules)", RVA_NPC_POSSESS_RULES,
+                      (void *)&HookNpcPossessRules, (void **)&g_origNpcPossessRules);
   InstallSwitchedHook("ability rules (0x29C5F0: borrowed fire rules for players' modules on bots)",
                       RVA_ASSIGN_CONTROLLER_RULES, (void *)&HookAssignControllerRules,
                       (void **)&g_origAssignControllerRules);
