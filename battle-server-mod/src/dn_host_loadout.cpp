@@ -193,6 +193,7 @@ static uintptr_t g_base = 0;
 // AActor::GetNetMode (0x1726F50) tail-jumps here with the actor's net driver.
 // See HookGetNetMode.
 #define RVA_NETDRIVER_GET_NET_MODE 0x1A5CF60
+#define RVA_LOG_AI_COMBAT_SCENE_VERBOSITY 0x3E04AA0 // LogYAICombatSceneManager runtime verbosity byte
 #define NM_DEDICATED_SERVER 1
 #define NM_LISTEN_SERVER 2
 
@@ -1362,6 +1363,20 @@ static void __fastcall HookGameModeTimer(void *gameMode) {
         if ((type == YGMT_TDM || type == YGMT_TURBO_TDM) && IsReadable(gm + OFF_GM_NPC_SPAWN_DEBUG, 1)) {
           gm[OFF_GM_NPC_SPAWN_DEBUG] = 1;
           Logf("bots: spawn debug on (type %d): the game logs each bot's class choice", type);
+
+        }
+        // Every mode, not only TDM:
+        // LogYAICombatSceneManager to VeryVerbose (7): its per-bot quick
+        // comm answers -- "AYPawn %s can comply efficiency %.1f" / "can NOT
+        // comply" / "best AYPawn %s can comply" -- are logged at 7 only
+        // (SendTeamShortCommand 0x262B70 checks 6 < this byte). The byte is
+        // the category's runtime verbosity (FLogCategoryBase, read as
+        // DAT_143E04AA0 by every log site in YAICombatSceneManager.cpp, its
+        // FName at +8). Operator 2026-12-21: find why bots refuse quick
+        // comms; every mode with bots: Onslaught relays them too. Also brings its verbose spawn lines.
+        if (IsReadable((uint8_t *)(g_base + RVA_LOG_AI_COMBAT_SCENE_VERBOSITY), 1)) {
+          *(uint8_t *)(g_base + RVA_LOG_AI_COMBAT_SCENE_VERBOSITY) = 7;
+          Logf("bots: LogYAICombatSceneManager set to VeryVerbose (quick comm answers per bot)");
         }
       }
       // TE: fill once, then no respawns. The fill has happened once the AI
@@ -13050,6 +13065,59 @@ static void FocusFireTick(uint8_t *gm) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Quick comms to bots (2026-12-20, operator: "make the ai/npc react to player
+// communications through the quick coms menu").
+//
+// The game already routes them (verified in the exe): the player's
+// ServerSendShortCommand (exec thunk 0x773000 -> PC vtable +0xFB8 = 0x592990)
+// marks an enemy target (0x5A2010), sends ClientSendShortCommand to every
+// human teammate, and calls the combat scene manager's SendTeamShortCommand
+// (0x262B70) with priority 1, desiredComplyCount 1 and 60 s. That asks every
+// bot of the team (controller vtable +0x758, QueryShortCommandEvent: can it
+// comply, how well), sorts them by that efficiency and gives the command to the
+// best desiredComplyCount (ProcessShortCommandEvent, for the duration). All 14
+// standard TDM behaviour controllers implement both events
+// (VH_STD_*_Behavior_YAICtrl_BP); its own log lines are below our hosts'
+// level, so whether bots answered on our servers was never seen.
+//
+// This logs every call (command, target, team, the bots that took it) and
+// lets more of the best bots answer team commands -- the game's own choice of
+// WHICH bots and for how long stays. GUESS: the counts (kComplyCount).
+// EYUIShortCommands: 0 PointAtTarget, 1 AttackTarget, 2 NeedBackup,
+// 3 FollowMe, 4 NeedRepair, 5 ReGroup, 6 DestroyTarget, 7 Thanks.
+#define RVA_SEND_TEAM_SHORT_COMMAND 0x262B70 // 0x262B70-0x262B8E (+ chunks), YAICombatSceneManager::SendTeamShortCommand
+typedef void *(__fastcall *tSendTeamShortCommand)(void *mgr, void *out, void *commander, int cmd, void *target, int team,
+                                                    int priority, int complyCount, float duration);
+static tSendTeamShortCommand g_origSendTeamShortCommand = nullptr;
+static const char *const kShortCommandName[8] = {"PointAtTarget", "AttackTarget", "NeedBackup", "FollowMe",
+                                                 "NeedRepair",    "ReGroup",      "DestroyTarget", "Thanks"};
+static const int kComplyCount[8] = {2, 3, 2, 2, 1, 3, 3, 1};
+
+static void *__fastcall HookSendTeamShortCommand(void *mgr, void *out, void *commander, int cmd, void *target, int team,
+                                                 int priority, int complyCount, float duration) {
+  int c = cmd & 0xff, want = complyCount;
+  if (c < 8 && kComplyCount[c] > want)
+    want = kComplyCount[c];
+  void *r = g_origSendTeamShortCommand(mgr, out, commander, cmd, target, team, priority, want, duration);
+  __try {
+    int n = out && IsReadable((uint8_t *)out + 8, 4) ? *(int32_t *)((uint8_t *)out + 8) : -1;
+    void **ctrls = n > 0 ? *(void ***)out : nullptr;
+    char who[256] = "";
+    for (int i = 0; ctrls && i < n && i < 4 && IsReadable(ctrls, (size_t)n * 8); ++i) {
+      void *pawn = ctrls[i] && IsReadable((uint8_t *)ctrls[i] + OFF_CONTROLLER_PAWN, 8)
+                       ? *(void **)((uint8_t *)ctrls[i] + OFF_CONTROLLER_PAWN) : nullptr;
+      size_t l = strlen(who);
+      _snprintf_s(who + l, sizeof who - l, _TRUNCATE, "%s%s", i ? ", " : "", pawn ? ClassNameOf(pawn) : ClassNameOf(ctrls[i]));
+    }
+    Logf("quick comm: team %d %s (target %s) -> %d bot(s) comply (asked for %d, game's own %d, %.0f s)%s%s", team & 0xff,
+         c < 8 ? kShortCommandName[c] : "?", target ? ClassNameOf(target) : "none", n, want, complyCount, duration,
+         n > 0 ? ": " : "", who);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+  return r;
+}
+
 static void InstallSwitchedHook(const char *what, uintptr_t rva, void *detour,
                                 void **orig) {
   void *target = (void *)(g_base + rva);
@@ -13808,6 +13876,9 @@ static DWORD WINAPI Startup(LPVOID) {
                       (void *)&HookDnAvailableClients, (void **)&g_origDnAvailableClients);
   InstallSwitchedHook("bot paths: results (0x28C430, answered / timed out counted)", RVA_DN_TAKE_PATH_RESULT,
                       (void *)&HookDnTakePathResult, (void **)&g_origDnTakePathResult);
+  InstallSwitchedHook("quick comms to bots (0x262B70: SendTeamShortCommand, logged; more bots answer team commands)",
+                      RVA_SEND_TEAM_SHORT_COMMAND, (void *)&HookSendTeamShortCommand,
+                      (void **)&g_origSendTeamShortCommand);
   InstallSwitchedHook("ability rules at possess (0x295840: fire rules for the fitted modules)", RVA_NPC_POSSESS_RULES,
                       (void *)&HookNpcPossessRules, (void **)&g_origNpcPossessRules);
   InstallSwitchedHook("ability rules (0x29C5F0: borrowed fire rules for players' modules on bots)",
