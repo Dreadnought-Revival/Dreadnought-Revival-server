@@ -347,10 +347,14 @@ func (r battleRewards) finalPoolsFor(outcome string, fleetType int) matchPools {
 		credits: r.boost(crBase, crPerf, boostedCredits, outcome, fleetType, creditPoolLayout),
 		shipXP:  r.boost(r.eventXP, 0, boostedShipXP, outcome, fleetType, xpPoolLayout),
 	}
+	// The fleet free XP bonus is the free XP list's Scoring line, with the
+	// free XP boosters on top. FIXED 2026-12-21: it was in FreeXPFleetBonus /
+	// FreeXPFleetBonusBoosted (10/11), which the client's total (0x3FAFA0,
+	// index 13) leaves out of every list -- paid, but the rewards screen
+	// showed 0 free XP ("I'm making no free xp from battles", Discord).
 	pct := float64(r.final.params.fleetFreeXPPct(fleetType)) / 100
-	scoring := p.shipXP[xpPoolLayout.scoring]
-	p.freeXP[poolFreeXPFleetBonus] = int32(math.Round(float64(scoring) * pct))
-	p.freeXP[poolFreeXPFleetBoosted] = int32(math.Round(float64(p.shipXP.total()-scoring) * pct))
+	bonus := int32(math.Round(float64(p.shipXP[xpPoolLayout.scoring]) * pct))
+	p.freeXP = r.boost(bonus, 0, boostedFreeXP, outcome, fleetType, xpPoolLayout)
 	return p
 }
 
@@ -653,7 +657,11 @@ func recordBattleResult(res battleResult, rewards battleRewards) (credits, xp in
 	if n, _ := ins.RowsAffected(); n == 0 {
 		return credits, xp, nil, false, nil // already paid
 	}
-	if err := grantBattleRewards(tx, res.pid, credits, rankXP(pools.shipXP), xp, pools.freeXPPaid()+hero.freeXP, ships, heroShipXP, unplayed, unplayedXP); err != nil {
+	var matchEnd int32
+	if rewards.isFinal() {
+		matchEnd = rewards.final.matchEndXP
+	}
+	if err := grantBattleRewards(tx, res.pid, credits, rankXP(pools.shipXP), xp, pools.freeXPPaid()+hero.freeXP, ships, heroShipXP, unplayed, unplayedXP, matchEnd); err != nil {
 		return 0, 0, nil, false, err
 	}
 	return credits, xp, gains, true, tx.Commit()
@@ -918,7 +926,12 @@ func joinInt32s(v []int32) string {
 // ship.
 // heroShipXP: what a flown hero ship (by pawn id) earns instead of the even
 // share (hero_ship_bonus.go).
-func grantBattleRewards(tx *sql.Tx, pid string, credits, gained, xp, freeXP int32, ships []int32, heroShipXP map[int32]int32, unplayed []int32, unplayedXP int32) error {
+// flownBonus is added to each flown non-hero ship (Match Finish under the final
+// rules): the same per-ship amounts recordBattleResult pushes to the client
+// as gains. FIXED 2026-12-21: the push had it and the store did not, so the
+// client's ship XP ran ahead and "convert all ship XP" failed "not enough ship
+// XP" (11 times 12-20 22:32 .. 12-21 07:00, none before).
+func grantBattleRewards(tx *sql.Tx, pid string, credits, gained, xp, freeXP int32, ships []int32, heroShipXP map[int32]int32, unplayed []int32, unplayedXP int32, flownBonus ...int32) error {
 	var currentXP, rank, rankXP int32
 	if err := tx.QueryRow(`SELECT current_xp, current_rank, rank_xp FROM player_state WHERE user_id=?`, pid).
 		Scan(&currentXP, &rank, &rankXP); err != nil {
@@ -951,6 +964,9 @@ func grantBattleRewards(tx *sql.Tx, pid string, credits, gained, xp, freeXP int3
 		share := xp / int32(len(ships))
 		for _, ship := range ships {
 			amount := share
+			if len(flownBonus) > 0 {
+				amount += flownBonus[0]
+			}
 			if v, ok := heroShipXP[ship]; ok {
 				amount = v
 			}

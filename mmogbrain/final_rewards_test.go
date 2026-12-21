@@ -44,11 +44,16 @@ func TestFinalRulesPools(t *testing.T) {
 		if scoring != 1000 {
 			t.Errorf("fleet %d: ship XP scoring %d, want the 1000 scored (no scale)", fleet, scoring)
 		}
-		if got, want := pools.freeXP[poolFreeXPFleetBonus], scoring*pct/100; got != want {
+		// The bonus is the free XP Scoring line, which the client counts
+		// (0x3FAFA0 leaves out pools 1-2 and 10-11 of every list).
+		if got, want := pools.freeXP[xpPoolLayout.scoring], scoring*pct/100; got != want {
 			t.Errorf("fleet %d: fleet free XP bonus %d, want %d%% of %d = %d", fleet, got, pct, scoring, want)
 		}
-		if pools.freeXPPaid() < pools.freeXP[poolFreeXPFleetBonus] {
-			t.Errorf("fleet %d: the fleet bonus is not paid", fleet)
+		if pools.freeXP[poolFreeXPFleetBonus] != 0 || pools.freeXP[poolFreeXPFleetBoosted] != 0 {
+			t.Errorf("fleet %d: bonus still in the uncounted pools 10/11", fleet)
+		}
+		if pools.freeXPPaid() != pools.freeXP.total() || pools.freeXP.total() < scoring*pct/100 {
+			t.Errorf("fleet %d: paid %d, shown %d", fleet, pools.freeXPPaid(), pools.freeXP.total())
 		}
 	}
 	// Ships not flown earn Match Finish only.
@@ -97,5 +102,33 @@ func TestFinalRulesPlayTime(t *testing.T) {
 	xp, _ = playTimeReward(p, "TDM", 300, []flownShipInfo{{tier: 1}, {tier: 5, premium: true}})
 	if want := int32(5*40*1.0 + 5*40*2.0); xp != want {
 		t.Errorf("two ships: %d XP, want %d", xp, want)
+	}
+}
+
+// The ship XP stored for a flown ship is what the client is told it earned
+// (gains): its share plus Match Finish. They differed and "convert all ship
+// XP" then failed "not enough ship XP".
+func TestFinalRulesStoredShipXPMatchesThePush(t *testing.T) {
+	database := useTempMmogPlayerStateDB(t)
+	const pid = "00000000000000000000000000000c03"
+	if err := seedMmogPlayerState(database, pid); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := database.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := grantBattleRewards(tx, pid, 0, 0, 1000, 0, []int32{4242}, nil, []int32{4343}, 200, 200); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for ship, want := range map[int32]int32{4242: 1200, 4343: 200} {
+		var xp int32
+		_ = database.QueryRow(`SELECT xp FROM player_ship_xp WHERE user_id=? AND ship_id=?`, pid, ship).Scan(&xp)
+		if xp != want {
+			t.Errorf("ship %d stored %d XP, want %d", ship, xp, want)
+		}
 	}
 }
