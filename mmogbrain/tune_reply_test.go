@@ -211,7 +211,7 @@ func TestTuneReplyPerTestAccount(t *testing.T) {
 	if err := seedMmogPlayerState(database, adminTestPID); err != nil {
 		t.Fatal(err)
 	}
-	if rt := protocol.ExtractStringField(buildMmogTuneReplyFor(adminTestPID), "RT"); rt != "YA_Tune" {
+	if rt := protocol.ExtractStringField(buildMmogTuneReplyFor(adminTestPID, nil), "RT"); rt != "YA_Tune" {
 		t.Fatalf("an ordinary account got RT %q; it must get the dropped reply", rt)
 	}
 	r := adminTestRouter()
@@ -221,24 +221,71 @@ func TestTuneReplyPerTestAccount(t *testing.T) {
 	if rec := adminPost(r, "/admin/api/players/"+adminTestPID+"/tune-test", "test-admin-key", `{"mode":"check"}`); rec.Code != http.StatusOK {
 		t.Fatalf("set check: %d %s", rec.Code, rec.Body.String())
 	}
-	if v := tuneDocumentOf(t, buildMmogTuneReplyFor(adminTestPID)).child("MetaData").child("Version").str; v != tuneCheckVersion {
+	if v := tuneDocumentOf(t, buildMmogTuneReplyFor(adminTestPID, nil)).child("MetaData").child("Version").str; v != tuneCheckVersion {
 		t.Errorf("check reply version %q, want %q", v, tuneCheckVersion)
 	}
 	if rec := adminPost(r, "/admin/api/players/"+adminTestPID+"/tune-test", "test-admin-key", `{"mode":"apply"}`); rec.Code != http.StatusOK {
 		t.Fatalf("set apply: %d", rec.Code)
 	}
-	if v := tuneDocumentOf(t, buildMmogTuneReplyFor(adminTestPID)).child("MetaData").child("Version").str; v != tuneApplyVersion {
+	if v := tuneDocumentOf(t, buildMmogTuneReplyFor(adminTestPID, nil)).child("MetaData").child("Version").str; v != tuneApplyVersion {
 		t.Errorf("apply reply version %q, want %q", v, tuneApplyVersion)
 	}
 	if rec := adminPost(r, "/admin/api/players/"+adminTestPID+"/tune-test", "test-admin-key", `{"mode":""}`); rec.Code != http.StatusOK {
 		t.Fatalf("set off: %d", rec.Code)
 	}
-	if rt := protocol.ExtractStringField(buildMmogTuneReplyFor(adminTestPID), "RT"); rt != "YA_Tune" {
+	if rt := protocol.ExtractStringField(buildMmogTuneReplyFor(adminTestPID, nil), "RT"); rt != "YA_Tune" {
 		t.Errorf("after off the account got RT %q", rt)
 	}
 	var audits int
 	_ = database.QueryRow(`SELECT COUNT(*) FROM admin_audit WHERE action='tune test'`).Scan(&audits)
 	if audits != 3 {
 		t.Errorf("%d audit rows, want 3", audits)
+	}
+}
+
+// tuneRequest is YA_Tune as the client sends it.
+func tuneRequest(version string) []byte {
+	b := protocol.AppendStringField(nil, "RT", "YA_Tune")
+	b = protocol.AppendStringField(b, "requestVersion", version)
+	b, _ = protocol.AppendObjectEnd(b, nil)
+	return b
+}
+
+// A match waits until the client's tune version is the battle server's
+// ("backup-data") and asks for it by name; any other version in the reply left
+// the player without ship selection (2026-12-13).
+func TestTuneReplyCarriesTheVersionAMatchAsksFor(t *testing.T) {
+	useTempMmogPlayerStateDB(t)
+	set := func(mode string) {
+		loadTuneTestAccounts()
+		tuneTestAccounts.mu.Lock()
+		defer tuneTestAccounts.mu.Unlock()
+		tuneTestAccounts.mode = map[string]string{adminTestPID: mode}
+	}
+	t.Cleanup(func() { set("") })
+	for _, c := range []struct{ mode, everyone, requested, want string }{
+		{"apply", "", "backup-data", "backup-data"},
+		{"apply", "", "0.0.0", liveTuneVersion()},
+		{"check", "", "0.0.0", "backup-data"},
+		{"check", "", "backup-data", "backup-data"},
+		{"", "1", "backup-data", "backup-data"},
+		{"", "1", "0.0.0", liveTuneVersion()},
+	} {
+		set(c.mode)
+		t.Setenv("DN_TUNE_SEND", c.everyone)
+		ret := tuneDocumentOf(t, buildMmogTuneReplyFor(adminTestPID, tuneRequest(c.requested)))
+		if v := ret.child("MetaData").child("Version").str; v != c.want {
+			t.Errorf("mode %q, everyone %q, asked for %q: version %q, want %q", c.mode, c.everyone, c.requested, v, c.want)
+		}
+		for _, slot := range tuneApplySlotNames {
+			if ret.child(slot) == nil || len(ret.child(slot).children) == 0 {
+				t.Errorf("asked for %q: %s is empty; the client's own table would be wiped", c.requested, slot)
+			}
+		}
+	}
+	set("")
+	t.Setenv("DN_TUNE_SEND", "")
+	if rt := protocol.ExtractStringField(buildMmogTuneReplyFor(adminTestPID, tuneRequest("backup-data")), "RT"); rt != "YA_Tune" {
+		t.Errorf("an ordinary account got %q", rt)
 	}
 }

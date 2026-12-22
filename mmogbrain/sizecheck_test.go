@@ -55,7 +55,8 @@ var targetSizes = map[string]int{
 	// entries at the root, parser 0x2A738D0) instead of a list of ship ids
 	// under result that nothing read -- the client's rank thresholds came
 	// from here and were empty.
-	"YA_GetProgressionData": 1816,
+	// YA_GetProgressionData +50, 2026-12-22: all rank steps x10, one digit more in each of the 50 RP values above 0.
+	"YA_GetProgressionData": 1866,
 	// 5753 -> 43600 (+37847): the reply is the original scoring table at the
 	// ROOT (ScoringTable + ScoringParamsTable, parser 0x2A75740 via arm
 	// 0x2A2C7FC), end-of-match rows included, instead of five PvE tables under
@@ -267,7 +268,8 @@ var targetSizes = map[string]int{
 	// researched-items list the client reads off the document root (parser
 	// 0x2A79920 -> player-data +0x3F80, HasResearchedItem). Empty here because
 	// the default player has researched nothing.
-	"YA_GetPlayerProgression": 1180,
+	// YA_GetPlayerProgression +1, 2026-12-22: XPToNextRank has a digit more (all rank steps x10).
+	"YA_GetPlayerProgression": 1181,
 	// 100 -> 436 (+336): "PurchasesData" moved from under "result" to the root,
 	// where the parser (0x2A796D0 -> player-data +0x3F90) reads it, and now
 	// includes the per-ship ids of the default player's fitted defaults, so the

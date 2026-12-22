@@ -390,29 +390,35 @@ func normalizeForDB(userID string) string {
 // places where two sources disagree about one fact (AGENT-CHAT S18); this is not
 // one of those, because there is only one source. If a better extraction of that
 // table ever appears, this is what it replaces.
+//
+// GUESS, every number. All steps were raised tenfold on 2026-12-22: the top rank
+// (51, shown as 50) took 289,000 XP, about 26 matches at the 11,000 XP an average
+// result pays, and 66 of the 382 players of that week were at it. It now takes
+// 2,890,000. No source gives the original's steps. Stored ranks follow at the
+// next start (syncPlayerRanks).
 func RankXPThreshold(rank int32) int32 {
 	if rank < 2 {
 		return 0
 	}
 	if rank <= 5 {
-		return 1000
-	}
-	if rank <= 10 {
-		return 2000
-	}
-	if rank <= 20 {
-		return 3500
-	}
-	if rank <= 30 {
-		return 5000
-	}
-	if rank <= 40 {
-		return 7500
-	}
-	if rank <= 50 {
 		return 10000
 	}
-	return 15000
+	if rank <= 10 {
+		return 20000
+	}
+	if rank <= 20 {
+		return 35000
+	}
+	if rank <= 30 {
+		return 50000
+	}
+	if rank <= 40 {
+		return 75000
+	}
+	if rank <= 50 {
+		return 100000
+	}
+	return 150000
 }
 
 func awardSeasonXP(db *sql.DB, pid string, xp int32) {

@@ -51,7 +51,7 @@
       chip(h.version, h.version === 'older than live' ? 'warn' : h.version === 'unknown' ? '' : 'good'), el('span', { class: 'muted' }, h.basis)]);
     $('tnHosts').replaceChildren(
       el('div', { class: 'note' }, 'A battle server reads the live version once, when its map loads, and the server keeps no record of what each one was given. "Older than live" is worked out from the start time: it started before the live version was published' + (b.published_at ? ' (' + b.published_at + ' UTC)' : '') + '. Tables applied: ' + b.tables.join(', ') + '.'),
-      b.error ? el('div', { class: 'banner' }, b.error) : null,
+      b.error ? el('div', { class: 'banner' }, b.error) : '',
       table(['Port', 'Mode', 'Map', 'Started', 'Applies', 'Basis'], rows, b.error ? 'Running servers cannot be listed.' : 'No battle server is running.'));
   }
 
@@ -170,7 +170,7 @@
   }
   async function preview(id) {
     const d = await act(() => api('/tune/versions/' + id), 'tnMsg', null); if (!d) return;
-    $('tnPreview').replaceChildren(el('h3', {}, `${d.version} — ${d.changes.length} change${d.changes.length === 1 ? '' : 's'} against the game`), d.note ? el('div', { class: 'muted' }, d.note) : null,
+    $('tnPreview').replaceChildren(el('h3', {}, `${d.version} — ${d.changes.length} change${d.changes.length === 1 ? '' : 's'} against the game`), d.note ? el('div', { class: 'muted' }, d.note) : '',
       table(['Table', 'Row', 'Field', 'Game → this version'], d.changes.map((x) => [x.table, el('span', { class: 'mono' }, x.row), x.field, `${text(x.original)} → ${text(x.published)}`]), 'This version changes nothing.'));
   }
   function restore(id, label) {
@@ -199,7 +199,7 @@
       <div id="tnHosts"></div>
     </section>
     <section><h2>Apply mode sends</h2>
-      <div class="muted">Which tables the game of an account in tune test mode "Apply" receives, from its next login. A table left out is empty in that game (the state before 2026-12-13). Battle servers are not affected. Used to find which table stops an Apply account from finishing loading a match.</div>
+      <div class="muted">Which tables the game of an account in tune test mode "Apply" receives, from its next login. Leave them all on: a table left out is empty in that game, so its weapons or modules stop working. Battle servers are not affected.</div>
       <div class="row" id="tnSlots"></div>
       <div class="row"><button class="btn" id="tnSlotsSave">Save</button></div>
     </section>

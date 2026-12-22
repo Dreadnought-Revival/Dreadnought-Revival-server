@@ -14,13 +14,11 @@ import (
 // the state an apply account played in before 2026-12-13, when the reply
 // carried nothing usable.
 //
-// Why (2026-12-13): with every slot filled, an apply account's client loads
-// the match map and then never completes loading: no
-// "UYPlayerOrbitComponent::StartOrbitTransition", no ServerReadyForJoining,
-// no ship; the player sits under the map (operator test, two matches). One
-// of the slots stops a loading step; leaving them out one group at a time
-// finds which. Battle servers are not affected (they apply the published
-// version from their own tables, battle_tune.go).
+// A slot left out is therefore WIPED in that game, not kept. This was built on
+// 2026-12-13 to find the slot that stops an apply account's match from loading;
+// no slot did: the version of the reply was wrong (tune_reply.go, 2026-12-22).
+// Battle servers are not affected (they apply the published version from their
+// own tables, battle_tune.go).
 //
 // Stored in server_flags tune_apply_slots (comma list); no row = every slot.
 var tuneApplySlotNames = []string{"WeaponsTune", "ProjectilesTune", "OfficersTune", "GameModifiersTune",

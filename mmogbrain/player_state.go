@@ -117,7 +117,7 @@ func defaultMmogPlayerState(playerPID string) mmogPlayerState {
 		freeXP:          0,
 		// A brand-new player starts at rank 1 with 100 XP (verified against
 		// the real game). rankXP tracks progress toward the next rank
-		// (RankXPThreshold(2)=1000), so it starts equal to currentXP too —
+		// (RankXPThreshold(2)=10000), so it starts equal to currentXP too —
 		// they diverge once a player actually ranks up.
 		currentXP:   100,
 		currentRank: 1,

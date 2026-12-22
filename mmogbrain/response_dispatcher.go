@@ -99,7 +99,7 @@ func buildMmogRequestResponsePayload(requestName string, playerPID string, paylo
 	case "YA_FleetEligibility":
 		return buildMmogFleetEligibilityPayload()
 	case "YA_Tune":
-		return buildMmogTuneReplyFor(playerPID) // tune_reply.go
+		return buildMmogTuneReplyFor(playerPID, payload) // tune_reply.go
 
 	// --- Matchmaking & Rooms ---
 	case "YA_EnterMatchmaking":

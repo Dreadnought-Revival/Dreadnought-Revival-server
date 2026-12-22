@@ -72,6 +72,7 @@ func main() {
 	setMmogPlayerStateDB(database)
 	loadMarketPricing()                                    // dashboard prices and sales (market_pricing.go)
 	loadTechTreeCosts()                                    // dashboard tech tree costs (techtree_costs.go)
+	syncPlayerRanksAtStart(database)                       // stored ranks follow the ladder (player_ranks.go)
 	loadTuneEditor()                                       // dashboard balancing versions (tune_editor.go)
 	loadTuneTestAccounts()                                 // tune test accounts (tune_reply.go)
 	loadTuneApplySlots()                                   // which slots the apply reply carries (tune_apply_slots.go)

@@ -44,9 +44,9 @@ import (
 //
 // Modes per test account (dashboard, player panel):
 //
-//	check  version "0.0.0" = the client's own: Set parses the reply, logs
-//	       "setting tune values (version: 0.0.0)" and changes NOTHING. Proves
-//	       the reply is read, at no risk.
+//	check  version "backup-data" = the one the client gives its own tables:
+//	       Set parses the reply and changes NOTHING. Proves the reply is
+//	       read, at no risk.
 //	apply  version tuneApplyVersion: Set replaces the client's tables with
 //	       ours: since 2026-12-11 every slot as the client's own backup load
 //	       (0x3C83D0) fills it, from the same cooked tables, plus the live
@@ -61,17 +61,26 @@ import (
 //	       exportedTuneRow); row order and the case of a few row names
 //	       ("defaultRecruit") differ, which UE4's case-insensitive name
 //	       lookups should not mind.
-//	       NOT verified either: that check mode changes nothing. The client
-//	       also logs "Client synced to server version: backup-data", and if
-//	       that is the version Set compares, "0.0.0" applies the tables too
-//	       -- harmless now that they are the game's own.
+//
+// The version is also what a MATCH waits for (2026-12-22). While loading in, the
+// GameState (0x38FDB0) compares the battle server's tune version with the
+// client's own and sets loading step 8 only when they are equal; otherwise the
+// client asks for the server's version by name (YA_Tune requestVersion) and
+// checks again when Set has run. A battle server's version is always
+// "backup-data" (its backup load 0x3C83D0 writes it, whatever the mod patches
+// into the tables). We ignored requestVersion and answered "1.0.n", so an apply
+// account never finished loading: no ship selection, no loadout, with 0 changes
+// published too (3 of 3 matches 12-13/12-14; 8 of 8 joins with the mode off
+// logged "Client synced to server version: backup-data"). So the answer to such
+// a request carries the version it names -- and still our tables. In the hangar
+// the client asks for "0.0.0" and gets the balancing version's own number.
 //
 // Everyone else gets the reply under the request name, which the client
 // drops (the safe state since 2026-09-24). DN_TUNE_SEND=1 still sends
 // "apply" to everyone.
 
 const (
-	tuneCheckVersion = "0.0.0"
+	tuneCheckVersion = "backup-data"
 	tuneApplyVersion = "1.0.0" // with no balancing version published (tune_editor.go)
 )
 
@@ -109,19 +118,32 @@ func tuneTestMode(pid string) string {
 	return tuneTestAccounts.mode[normalizedPlayerStatePID(pid)]
 }
 
+// tuneReplyVersion is the version the reply carries: the one a loading match
+// asks for by name, otherwise the live balancing version (see above).
+func tuneReplyVersion(mode, requested string) string {
+	switch {
+	case mode == "check":
+		return tuneCheckVersion
+	case requested != "" && requested != "0.0.0":
+		return requested
+	}
+	return liveTuneVersion() // tune_editor.go: "1.0.<live version>"
+}
+
 // buildMmogTuneReplyFor answers YA_Tune for one player.
-func buildMmogTuneReplyFor(pid string) []byte {
+func buildMmogTuneReplyFor(pid string, payload []byte) []byte {
 	mode := tuneTestMode(pid)
 	if mode == "" {
-		return buildMmogTunePayload() // dropped by the client unless DN_TUNE_SEND=1 (see there)
+		if !tuneSendToEveryone() {
+			return buildMmogTunePayload() // dropped by the client (see there)
+		}
+		mode = "apply"
 	}
-	version := liveTuneVersion() // tune_editor.go: "1.0.<live version>"
-	if mode == "check" {
-		version = tuneCheckVersion
-	}
+	requested := protocol.ExtractStringField(payload, "requestVersion")
+	version := tuneReplyVersion(mode, requested)
 	doc := buildMmogTuneDocumentVersion(version)
-	logrus.WithFields(logrus.Fields{"player": normalizedPlayerStatePID(pid), "mode": mode, "version": version,
-		"bytes": len(doc), "slots": strings.Join(tuneApplySlotsSent(), ",")}).Warn("tune: sending YA_TuneReturn (test); the client should log \"setting tune values (version: " + version + ")\"")
+	logrus.WithFields(logrus.Fields{"player": normalizedPlayerStatePID(pid), "mode": mode, "requested": requested, "version": version,
+		"bytes": len(doc), "slots": strings.Join(tuneApplySlotsSent(), ",")}).Warn("tune: sending YA_TuneReturn; the client should log \"setting tune values (version: " + version + ")\"")
 	var b []byte
 	b = protocol.AppendStringField(b, "RT", "YA_TuneReturn")
 	return protocol.AppendBytesField(b, "packed", compressMmogDocument(doc))

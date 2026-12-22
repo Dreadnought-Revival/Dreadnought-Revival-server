@@ -39,7 +39,7 @@ func tunePost(t *testing.T, r http.Handler, path, body string, want int) tuneSta
 // replyDamage is m_damageHigh of a weapon row in the reply an account gets.
 func replyDamage(t *testing.T, pid, row string) (version, damage string) {
 	t.Helper()
-	ret := tuneDocumentOf(t, buildMmogTuneReplyFor(pid))
+	ret := tuneDocumentOf(t, buildMmogTuneReplyFor(pid, nil))
 	version = ret.child("MetaData").child("Version").str
 	for _, r := range ret.child("WeaponsTune").children {
 		if r.child("Name").str == row {
@@ -106,7 +106,7 @@ func TestAdminTuneEditor(t *testing.T) {
 	if v, d := replyDamage(t, adminTestPID, weapon); v != "1.0.1" || d != "999" {
 		t.Errorf("apply reply: version %s damage %s, want 1.0.1 and 999", v, d)
 	}
-	ret := tuneDocumentOf(t, buildMmogTuneReplyFor(adminTestPID))
+	ret := tuneDocumentOf(t, buildMmogTuneReplyFor(adminTestPID, nil))
 	for _, row := range ret.child("WeaponsTune").children {
 		if row.child("Name").str == weapon && row.child("m_ignoreShields").str != "True" {
 			t.Errorf("bool change sent as %q, want True", row.child("m_ignoreShields").str)
