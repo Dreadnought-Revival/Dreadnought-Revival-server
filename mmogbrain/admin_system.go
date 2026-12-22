@@ -90,6 +90,10 @@ var systemConfigValues = []string{
 	"DN_DAILY_CONTRACTS",       // "0" = off
 	"DN_LOADOUT_OWNERSHIP",     // warn / enforce
 	"DN_LOADOUT_B",             // on/off switch
+	"DN_HAVOC",                 // on/off switch
+	"DN_CUSTOM_GAME_TILE",      // on/off switch
+	"DN_HOST_NO_MEMBER_KICK",   // on/off switch
+	"DN_CONNECT_PUSH_DELAY",    // a duration
 	"DN_MARKET_CAMPAIGNS",      // on/off switch
 	"DN_CATALOG_GZIP",          // on/off switch
 	"DN_SERVER_CHAT",           // on/off switch

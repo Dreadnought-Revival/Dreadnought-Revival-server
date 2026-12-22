@@ -67,6 +67,9 @@ func adminAPIChat(w http.ResponseWriter, r *http.Request) {
 		Channel string `json:"channel"`
 		Label   string `json:"label"`
 		Match   string `json:"match,omitempty"`
+		Mode    string `json:"mode,omitempty"` // of a match room
+		Map     string `json:"map,omitempty"`
+		Started string `json:"started,omitempty"`
 		Count   int    `json:"count"`
 		Last    string `json:"last"`
 	}
@@ -134,8 +137,13 @@ func adminAPIChat(w http.ResponseWriter, r *http.Request) {
 		messages = messages[:limit]
 	}
 
+	// The rooms of the last 7 days, newest first; the counts are of all of them.
+	const maxChannels = 200
+	totalChannels, totalMessages := 0, 0
+	_ = database.QueryRow(`SELECT COUNT(DISTINCT channel), COUNT(*) FROM chat_messages
+		WHERE sent_at >= datetime('now','-7 days')`).Scan(&totalChannels, &totalMessages)
 	crows, err := database.Query(`SELECT channel, COUNT(*), MAX(sent_at) FROM chat_messages
-		WHERE sent_at >= datetime('now','-7 days') GROUP BY channel ORDER BY MAX(sent_at) DESC LIMIT 200`)
+		WHERE sent_at >= datetime('now','-7 days') GROUP BY channel ORDER BY MAX(sent_at) DESC LIMIT ?`, maxChannels)
 	if err == nil {
 		for crows.Next() {
 			var c channelInfo
@@ -146,5 +154,17 @@ func adminAPIChat(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = crows.Close()
 	}
-	writeAdminJSON(w, map[string]any{"messages": messages, "channels": channels, "more": more})
+	// Which match a match room belongs to: without it every room reads "Match".
+	for i := range channels {
+		if channels[i].Match == "" {
+			continue
+		}
+		var mapPath string
+		if database.QueryRow(`SELECT game_mode, map, COALESCE(started_at, created_at) FROM matches WHERE id=?`, channels[i].Match).
+			Scan(&channels[i].Mode, &mapPath, &channels[i].Started) == nil {
+			channels[i].Map = adminMapName(mapPath)
+		}
+	}
+	writeAdminJSON(w, map[string]any{"messages": messages, "channels": channels, "more": more,
+		"total_channels": totalChannels, "total_messages": totalMessages})
 }

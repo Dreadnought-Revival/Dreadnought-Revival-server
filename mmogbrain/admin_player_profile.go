@@ -113,19 +113,19 @@ func adminAPIPlayerProfile(w http.ResponseWriter, r *http.Request) {
 	socialHubInstance.mu.RUnlock()
 
 	// --- identity, balances ---------------------------------------------
-	var name, created, updated, loginDate string
+	var name, created, lastSeen, loginDate string
 	var rank, streak int
 	var credits, premium, freeXP, xp, rankXP int64
-	if err := database.QueryRow(`SELECT COALESCE(display_name,''), created_at, updated_at, current_rank, current_xp, rank_xp,
+	if err := database.QueryRow(`SELECT COALESCE(display_name,''), created_at, last_seen, current_rank, current_xp, rank_xp,
 		soft_currency, premium_currency, free_xp, login_streak, last_login_date FROM player_state WHERE user_id=?`, pid).
-		Scan(&name, &created, &updated, &rank, &xp, &rankXP, &credits, &premium, &freeXP, &streak, &loginDate); err != nil {
+		Scan(&name, &created, &lastSeen, &rank, &xp, &rankXP, &credits, &premium, &freeXP, &streak, &loginDate); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if name == "Local" {
 		name = ""
 	}
-	out["identity"] = map[string]any{"pid": pid, "name": name, "created": created, "last_active": updated,
+	out["identity"] = map[string]any{"pid": pid, "name": name, "created": created, "last_active": lastSeen,
 		"last_login_date": loginDate, "login_streak": streak, "online": online, "rank": rank, "xp": xp, "rank_xp": rankXP,
 		"tune_test": tuneTestMode(pid)}
 	out["balances"] = map[string]any{"credits": credits, "premium": premium, "free_xp": freeXP}

@@ -55,8 +55,8 @@
 
     const c = o.host_crashes_recent || {};
     const total = Object.values(c).reduce((a, n) => a + n, 0);
-    const order = ['clean', 'stack overflow', 'access violation'];
-    const names = { clean: 'Ended cleanly', 'stack overflow': 'Stack overflow', 'access violation': 'Access violation' };
+    const order = ['clean', 'running', 'stack overflow', 'access violation'];
+    const names = { clean: 'Ended cleanly', running: 'Still running', 'stack overflow': 'Stack overflow', 'access violation': 'Access violation' };
     const keys = [...order.filter((k) => k in c || k === 'clean'), ...Object.keys(c).filter((k) => !order.includes(k))];
     $('ovCrashes').replaceChildren(el('h3', {}, `Battle server outcomes (newest ${fmt(total)} logs)`),
       bars(keys.map((k) => ({ label: names[k] || k, value: c[k] || 0 })), { empty: 'No battle server logs yet.' }));

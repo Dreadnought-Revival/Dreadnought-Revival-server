@@ -53,6 +53,7 @@ var restartState struct {
 	stage       string // "waiting", "restarting"
 	since       time.Time
 	holdMatches bool
+	closedQueue bool // this wait closed the queue, so it opens it again if it ends
 	announce    string
 	lastCheck   time.Time
 	running     int
@@ -116,13 +117,18 @@ func startRestartWait(r *http.Request, hold bool, announce string) error {
 	restartState.pending, restartState.stage = true, "waiting"
 	restartState.since, restartState.holdMatches, restartState.announce = restartClock(), hold, announce
 	restartState.lastCheck, restartState.running, restartState.lastErr = time.Time{}, -1, ""
-	restartState.cancel = cancel
+	restartState.cancel, restartState.closedQueue = cancel, false
 	restartState.mu.Unlock()
 
 	// "Hold" closes the queue (queue_close.go): no new matches, waiting
 	// players taken out, anyone queueing told an update is coming.
-	if hold {
+	// A queue an admin closed by hand keeps their message, and stays closed if
+	// this wait is cancelled or gives up.
+	if already, _ := queueClosedState(); hold && !already {
 		closeQueue("")
+		restartState.mu.Lock()
+		restartState.closedQueue = true
+		restartState.mu.Unlock()
 	}
 	if announce != "" {
 		socialHubInstance.serverLine(announce)
@@ -172,7 +178,7 @@ func restartCheck() bool {
 	if waited > restartMaxWait {
 		restartState.pending, restartState.stage = false, ""
 		restartState.mu.Unlock()
-		openQueue()
+		restartReopenQueue()
 		adminAuditSystem("restart gave up", map[string]any{"waited": waited.Round(time.Second).String(), "running": n})
 		return true
 	}
@@ -185,7 +191,7 @@ func restartNow(waited time.Duration) {
 		restartState.mu.Lock()
 		restartState.pending, restartState.stage, restartState.lastErr = false, "", "restart failed: "+err.Error()
 		restartState.mu.Unlock()
-		openQueue()
+		restartReopenQueue()
 		adminAuditSystem("restart failed", map[string]any{"error": err.Error()})
 		return
 	}
@@ -214,12 +220,21 @@ func cancelRestartWait() bool {
 	}
 	restartState.pending, restartState.stage = false, ""
 	close(restartState.cancel)
-	hold := restartState.holdMatches
 	restartState.mu.Unlock()
-	if hold {
+	restartReopenQueue()
+	return true
+}
+
+// restartReopenQueue opens the queue after a wait that ended without a
+// restart, if that wait is what closed it.
+func restartReopenQueue() {
+	restartState.mu.Lock()
+	closed := restartState.closedQueue
+	restartState.closedQueue = false
+	restartState.mu.Unlock()
+	if closed {
 		openQueue()
 	}
-	return true
 }
 
 func registerAdminRestart(api *mux.Router) {

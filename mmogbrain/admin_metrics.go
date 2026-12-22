@@ -65,6 +65,7 @@ func adminTakeMetricsSample(log *logrus.Logger) {
 		now.Format(adminSampleTimeFormat), online, inMatch, queued, instances); err != nil && log != nil {
 		log.WithError(err).Warn("admin metrics: sample not stored")
 	}
+	markOnlinePlayersSeen(database)
 	_, _ = database.Exec(`DELETE FROM admin_metrics_samples WHERE ts < ?`, now.Add(-adminMetricsRetention).Format(adminSampleTimeFormat))
 }
 
@@ -120,8 +121,8 @@ type adminMetricsShipClass struct {
 type adminMetricsBalance struct {
 	Mode      string `json:"mode"`
 	Name      string `json:"name"`
-	Team0Wins int    `json:"team0_wins"`
 	Team1Wins int    `json:"team1_wins"`
+	Team2Wins int    `json:"team2_wins"`
 }
 
 // adminRetention: accounts created inside the window (player_state.created_at
@@ -390,14 +391,15 @@ func adminCollectMetrics(database *sql.DB, days int, now time.Time) map[string]a
 		return err
 	}, since)
 
-	// Team win balance: per mode, the matches whose winning side was team 0
-	// and team 1. A match counts for a team when that team has a result with
-	// outcome 'win'. Draws and one-sided modes (every player on team 0, e.g.
-	// Onslaught) simply show up as team 0 wins or are absent.
+	// Team win balance: per mode, the matches team 1 and team 2 won. Teams are
+	// stored as 1 and 2 (until 2026-12-22 this read 0 and 1 and dropped every
+	// team 2 win). Only players report results, so a win by a side of bots is
+	// read from the losses of the other side. In co-op modes every player is on
+	// team 1.
 	balance := []adminMetricsBalance{}
 	balIdx := map[string]int{}
-	each(`SELECT m.game_mode, b.team, COUNT(DISTINCT b.match_id) FROM battle_results b
-		JOIN matches m ON m.battle_match_id=b.match_id WHERE b.created_at >= ? AND b.outcome='win' AND b.team IN (0,1)
+	each(`SELECT m.game_mode, CASE b.outcome WHEN 'win' THEN b.team ELSE 3-b.team END, COUNT(DISTINCT b.match_id) FROM battle_results b
+		JOIN matches m ON m.battle_match_id=b.match_id WHERE b.created_at >= ? AND b.outcome IN ('win','loss') AND b.team IN (1,2)
 		GROUP BY 1,2 ORDER BY 1,2`, func(rows *sql.Rows) error {
 		var mode string
 		var team, n int
@@ -411,10 +413,10 @@ func adminCollectMetrics(database *sql.DB, days int, now time.Time) map[string]a
 			balIdx[mode] = i
 			balance = append(balance, adminMetricsBalance{Mode: mode, Name: serverChatModeNames[mode]})
 		}
-		if team == 0 {
-			balance[i].Team0Wins = n
-		} else {
+		if team == 1 {
 			balance[i].Team1Wins = n
+		} else {
+			balance[i].Team2Wins = n
 		}
 		return nil
 	}, since)
@@ -513,11 +515,11 @@ func battleLogTailCrash(tail string) string {
 // by the server's own rule (unlockedFleets, response_builders.go): Recruit
 // always, Veteran with a tier II-III ship, Legendary with a tier IV-V ship
 // (fleetUnlockTiers). "all" is every account, "active" only those seen in
-// the period (player_state.updated_at).
+// the period (player_state.last_seen, player_last_seen.go).
 func adminFleetReached(each func(string, func(*sql.Rows) error, ...any), since string) map[string]map[string]int {
 	highest := map[string]int32{}
 	active := map[string]bool{}
-	each(`SELECT user_id, updated_at >= ? FROM player_state`, func(rows *sql.Rows) error {
+	each(`SELECT user_id, last_seen >= ? FROM player_state`, func(rows *sql.Rows) error {
 		var pid string
 		var seen bool
 		err := rows.Scan(&pid, &seen)

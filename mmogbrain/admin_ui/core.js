@@ -174,7 +174,9 @@ window.Admin = (() => {
     catch (e) { if (e.message !== 'forbidden') say(String(e.message || e), false); return undefined; }
   }
   const debounce = (fn, ms = 250) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
-  const toCSV = (rows) => rows.map((r) => r.map((c) => { const s = c == null ? '' : String(c); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\n');
+  // A cell that starts with = + - @ runs as a formula in a spreadsheet, and
+  // player names are free text: such cells get a leading ' (numbers do not).
+  const toCSV = (rows) => rows.map((r) => r.map((c) => { let s = c == null ? '' : String(c); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\n');
   function download(name, text, mime) {
     const a = el('a', { href: URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type: mime || 'text/plain' })), download: name });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);

@@ -73,16 +73,21 @@
 
   async function doBackup() {
     if (!confirm('Run scripts/backup.sh now?\n\nIt copies the databases, certificates and secrets into one archive. This can take a minute.')) return;
-    const r = await act(async () => postJSON('/system/backup', {}), $('sysBackupMsg'), (x) => (x.ok ? 'Backup finished.' : 'Backup failed: ' + (x.error || '')));
-    if (r) { const o = $('sysBackupOut'); o.textContent = r.output || ''; o.classList.toggle('hidden', !r.output); await load().catch(() => {}); const o2 = $('sysBackupOut'); o2.textContent = r.output || ''; o2.classList.toggle('hidden', !r.output); }
+    let failed = null;
+    const r = await act(async () => { const x = await postJSON('/system/backup', {}); if (!x.ok) { failed = x; throw new Error('Backup failed: ' + (x.error || 'see the output below')); } return x; }, $('sysBackupMsg'), 'Backup finished.');
+    const done = r || failed; if (!done) return;
+    const msg = $('sysBackupMsg').textContent, cls = $('sysBackupMsg').className;
+    await load().catch(() => {}); // draws the box again, so the result goes in after it
+    $('sysBackupMsg').textContent = msg; $('sysBackupMsg').className = cls;
+    const o = $('sysBackupOut'); o.textContent = done.output || ''; o.classList.toggle('hidden', !done.output);
   }
 
   Admin.page({
     id: 'system', title: 'System', group: 'System', order: 10, auto: 30,
     html: `<style>
       #page-system .syscols, #sysCols { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; align-items: start; }
-      #page-system .syscol { display: grid; gap: 16px; min-width: 0; }
-      #page-system .syscol section { margin: 0; }
+      #page-system .syscol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+      #page-system .syscol section { margin: 0; min-width: 0; }
       #page-system .sysmeter { margin: 10px 0; }
       #page-system h3 { font-size: 13px; margin: 14px 0 6px; }
       @media (max-width: 640px) { #sysCols { grid-template-columns: minmax(0, 1fr); } }

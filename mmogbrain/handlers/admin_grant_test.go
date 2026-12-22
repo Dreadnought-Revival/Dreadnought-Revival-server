@@ -28,7 +28,8 @@ func grantTestHandler(t *testing.T) *Handler {
 			premium_currency INTEGER NOT NULL DEFAULT 0,
 			free_xp INTEGER NOT NULL DEFAULT 0,
 			current_rank INTEGER NOT NULL DEFAULT 1,
-			updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+			updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+			last_seen TEXT NOT NULL DEFAULT '')`,
 		`INSERT INTO player_state(user_id,display_name,soft_currency,premium_currency,free_xp)
 			VALUES('650dd79476a1484b8adcd01ac2f17354','Local',10000,0,50)`,
 	} {

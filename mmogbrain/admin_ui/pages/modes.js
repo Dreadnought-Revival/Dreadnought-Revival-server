@@ -35,6 +35,7 @@
   function render(d) {
     data = d; ctl = [];
     const counts = d.matches_7d || {};
+    const twins = {}; d.queues.forEach((q) => { const n = modeName(q.queue); twins[n] = (twins[n] || 0) + 1; });
     const cards = d.queues.map((q) => {
       const ts = q.team_size;
       const box = el('div', { class: 'panel md-card' });
@@ -69,14 +70,15 @@
       const n = counts[q.mode] || 0;
       const isEsc = d.escalation_queue && d.escalation_queue.value === q.queue;
       box.append(
-        el('div', { class: 'md-head' }, el('h3', {}, modeName(q.queue)), el('span', { class: 'muted mono' }, q.queue), el('span', { class: 'spacer' }),
+        el('div', { class: 'md-head' }, el('h3', {}, modeName(q.queue)), el('span', { class: 'muted mono', title: 'The name the game uses for this queue' }, q.queue), el('span', { class: 'spacer' }),
           isEsc ? chip('Escalation runs here', 'warn') : null, q.runs !== q.queue ? chip('hosted as ' + modeName(q.runs)) : null),
         ts ? el('div', { class: 'md-team' }, el('label', {}, 'Max players per team', input),
           el('span', { class: 'muted' }, ts.dashboard ? ['set here (default ' + ts.env + ') ', teamCtl.defaultLink] : 'default')) : el('div', { class: 'muted' }, 'Lobby (Custom Game): not a queue, no team size.'),
-        botRow,
+        botRow || '',
         el('dl', { class: 'kv md-kv' }, el('dt', {}, 'Teams'), el('dd', {}, q.teams == null ? '—' : String(q.teams)),
           el('dt', {}, 'Max in a match'), el('dd', {}, q.max_players == null ? '—' : String(q.max_players)),
           el('dt', {}, 'Matches, 7 days'), el('dd', {}, fmt(n))));
+      if (twins[modeName(q.queue)] > 1) box.append(el('div', { class: 'muted' }, 'The game knows this mode by two names, each with its own queue settings. Matches run under ' + (counts[q.mode] ? 'this one.' : 'the other one in the last 7 days.')));
       return box;
     });
     $('md-cards').replaceChildren(...(cards.length ? cards : [el('div', { class: 'empty' }, 'No queues.')]));
@@ -99,7 +101,7 @@
     flag('max_players', d.autoscale ? 'Max players per match' : 'Players per match (fixed)', el('input', { type: 'number', min: '1', max: String(d.max_players_max), step: '1' }), (v) => Math.trunc(Number(v)));
     flag('max_wait_s', 'Max wait for idle players (s)', el('input', { type: 'number', min: '0', max: String(d.max_wait_s_max), step: '1' }), (v) => Math.trunc(Number(v)));
     if (d.backfill_modes) {
-      sw.append(el('div', { class: 'muted' }, d.backfill_window_s > 0 && d.backfill_modes.length
+      sw.append(el('div', { class: 'muted', style: 'min-width:0;overflow-wrap:anywhere' }, d.backfill_window_s > 0 && d.backfill_modes.length
         ? 'Joining a running match: on for ' + d.backfill_modes.join(', ') + ', in the first ' + d.backfill_window_s + ' s of a match (DN_MATCH_BACKFILL_WINDOW / DN_MATCH_BACKFILL_MODES).'
         : 'Joining a running match: off (DN_MATCH_BACKFILL_WINDOW / DN_MATCH_BACKFILL_MODES).'));
     }
@@ -149,11 +151,12 @@
       #page-modes .md-bots { display: flex; gap: 10px; flex-wrap: wrap; }
       #page-modes .md-bots input { width: 64px; }
       #page-modes .md-kv { font-size: 13px; }
-      #page-modes .md-field { display: grid; gap: 4px; }
+      #page-modes .md-field { display: grid; gap: 4px; min-width: 0; }
+      #page-modes .md-field > *, #page-modes .md-field select { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
       #page-modes .md-field label { padding: 2px; border: 1px solid transparent; border-radius: 7px; }
       #page-modes .md-bar { position: sticky; bottom: 0; z-index: 2; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; background: var(--panel); border: 1px solid var(--warn); border-radius: 10px; box-shadow: 0 -2px 8px rgba(0,0,0,.12); }
     </style>
-    <div class="note">The queues the game offers, the mode their matches are hosted in, and how many players a team takes. Co-op modes put every player on one team (bots fill the rest); PvP modes have two. A match never goes over "Players per match" below. In PvP modes the team size (default 5, the original 5 against 5) also goes to the battle server, which fills each side with bots up to it, so a side always has that many ships. In co-op modes only a size set here goes to the battle server; on the default it keeps its own count (8 ships a side). Large teams are untested: every bot is a full ship the battle server has to run. Bots: three percentages per hosted mode scale the game's own bot values on the battle server (needs the battle-server DLL from 2026-11-16). Lower aim error = more accurate, lower reaction time = faster, higher ability use = abilities fired more readily; 100% everywhere is the original game.</div>
+    <div class="note">The queues the game offers, the mode their matches are hosted in, and how many players a team takes. Co-op modes put every player on one team (bots fill the rest); PvP modes have two. A match never goes over "Players per match" below. In PvP modes the team size (default 8; the original game was 5 against 5) also goes to the battle server, which fills each side with bots up to it, so a side always has that many ships. In co-op modes only a size set here goes to the battle server; on the default it keeps its own count (8 ships a side). Large teams are untested: every bot is a full ship the battle server has to run. Bots: three percentages per hosted mode scale the game's own bot values on the battle server (needs the battle-server DLL from 2026-11-16). Lower aim error = more accurate, lower reaction time = faster, higher ability use = abilities fired more readily; 100% everywhere is the original game.</div>
     <section><h2>Queues</h2><div class="md-cards" id="md-cards"></div></section>
     <section class="manage"><h2>Matchmaking switches</h2>
       <div class="fields" id="md-switches"></div>

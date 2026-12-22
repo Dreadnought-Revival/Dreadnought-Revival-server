@@ -11,7 +11,7 @@
     const inp = $('quCloseMsg');
     if (!inp.value && document.activeElement !== inp) inp.value = q.default_message || '';
     $('quCloseState').replaceChildren(q.closed
-      ? chip('closed' + (q.since ? ' since ' + when(q.since) : ''), 'bad')
+      ? chip(q.since ? ['closed since ', when(q.since)] : 'closed', 'bad')
       : chip('open', 'good'));
     $('quClose').classList.toggle('hidden', !!q.closed);
     $('quOpen').classList.toggle('hidden', !q.closed);

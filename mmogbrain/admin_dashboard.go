@@ -133,7 +133,7 @@ func adminAPIOverview(w http.ResponseWriter, _ *http.Request) {
 		"credits_paid_24h":    count(`SELECT COALESCE(SUM(credits),0) FROM battle_results WHERE created_at >= ?`, since),
 		"reports_24h":         count(`SELECT COUNT(*) FROM client_reports WHERE created_at >= ?`, since),
 		"modes_24h":           modes,
-		"host_crashes_recent": recentHostCrashes(40),
+		"host_crashes_recent": recentHostCrashes(40, instances),
 	}
 	if cpErr != nil {
 		ov["control_plane_error"] = cpErr.Error()
@@ -141,9 +141,16 @@ func adminAPIOverview(w http.ResponseWriter, _ *http.Request) {
 	writeAdminJSON(w, ov)
 }
 
-// recentHostCrashes counts crash kinds over the newest n battle logs.
-func recentHostCrashes(n int) map[string]int {
-	out := map[string]int{"stack overflow": 0, "access violation": 0, "clean": 0}
+// recentHostCrashes counts how the servers of the newest n battle logs ended.
+// The log of a server that still runs is not an ending.
+func recentHostCrashes(n int, instances []adminInstance) map[string]int {
+	out := map[string]int{"stack overflow": 0, "access violation": 0, "clean": 0, "running": 0}
+	running := map[string]bool{}
+	for _, i := range instances {
+		if name := instanceLogName(i.StartedAt, i.Port); name != "" && i.Crashed == "" {
+			running[name] = true
+		}
+	}
 	for _, f := range newestBattleLogs(n) {
 		tail := tailFile(f.path, 96*1024)
 		switch {
@@ -151,6 +158,8 @@ func recentHostCrashes(n int) map[string]int {
 			out["stack overflow"]++
 		case strings.Contains(tail, "Unhandled Exception"), strings.Contains(tail, "Unhandled page fault"):
 			out["access violation"]++
+		case running[f.name]:
+			out["running"]++
 		default:
 			out["clean"]++
 		}

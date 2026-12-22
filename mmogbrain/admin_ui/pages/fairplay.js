@@ -9,7 +9,7 @@
     12: 'Tactical Cruiser (Medium)', 13: 'Tactical Cruiser (Heavy)', 14: 'Destroyer (Medium)', 15: 'Destroyer (Heavy)' };
   const REVIEW_NAMES = { false_positive: 'False positive', watch: 'Watch', confirmed: 'Confirmed' };
   const reviewKind = (s) => (s === 'confirmed' ? 'bad' : s === 'watch' ? 'warn' : 'good');
-  let selected = null; let scopePid = ''; let lastArg = null;
+  let selected = null; let scopePid = ''; let lastArg = null; let shown = 200; let shownFor = '';
 
   const ratioText = (a, b) => (b ? (a / b).toFixed(2) + 'x' : '—');
 
@@ -20,6 +20,9 @@
       const v = $(id).value.trim(); if (v) p.set(k, v);
     }
     if (scopePid) p.set('pid', scopePid);
+    // Other filters start again at the first 200.
+    if (p.toString() !== shownFor) { shownFor = p.toString(); shown = 200; }
+    p.set('limit', String(shown));
     return p;
   }
 
@@ -97,6 +100,7 @@
     });
     $('fpTable').replaceChildren(table(['When', 'Player', 'Match and flags', 'Speed u/s: sustained / bots', { label: 'Damage: rep. / meas.', num: true }, 'Received: rep. / meas.', 'Review'],
       rows, $('fpFlagged').checked ? 'No flagged results with these filters.' : 'No checked results with these filters.'));
+    $('fpMore').classList.toggle('hidden', !d.more || shown >= 2000);
   }
 
   Admin.page({
@@ -130,10 +134,12 @@
           <span class="muted">A review is a note for admins and goes in the player's audit log. It does nothing to the player.</span></div>
         <p id="fprMsg"></p>
       </div>
-      <div id="fpTable"></div>`,
+      <div id="fpTable"></div>
+      <div class="row"><button class="btn hidden" id="fpMore" type="button">Show more</button></div>`,
     init() {
       Object.entries(SHIP_CLASSES).forEach(([id, n]) => $('fpClass').append(el('option', { value: id }, n)));
       const reload = () => Admin.refresh();
+      $('fpMore').onclick = () => { shown = Math.min(shown + 200, 2000); reload(); };
       ['fpFlagged', 'fpVerdict', 'fpMode', 'fpClass', 'fpDays'].forEach((id) => { $(id).onchange = reload; });
       $('fpPlayer').oninput = debounce(reload, 300);
       $('fprSave').onclick = () => saveReview($('fprStatus').value);

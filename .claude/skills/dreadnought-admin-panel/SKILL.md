@@ -34,11 +34,13 @@ Routes (registered in `newRouter`, `mmogbrain/main.go`, by `registerAdminDashboa
 **Port:** mmogbrain's plain HTTP listener, `ADDR` (default `:8083`). Open
 `http://127.0.0.1:8083/admin/dashboard` on the box, or through an SSH tunnel.
 
-**Exposure - check before relying on "LAN only".** The code comment says the port is not
-forwarded to the internet. The gateway (`gateway/main.go`) has a host route for
-mmogbrain and blocks only `/battle/` and `/online` (`machineLocalPath`); it has no
-`/admin` rule. Whether `/admin/dashboard` is reachable through the gateway's public
-hostname was **not tested** (unverified). The key is then the only gate.
+**Exposure.** The public gateway refuses `/admin` (`machineLocalPath`, `gateway/main.go`,
+2026-12-22); before that anyone could open the sign-in page through it, though the data
+always needed the key. `DN_GATEWAY_ADMIN=1` in the gateway's environment lets it through,
+for staff who sign in from elsewhere. The caller's address in the audit log and the sign-in
+lock comes from the gateway's `X-Forwarded-For`, believed only from this machine
+(`requestIP`, `staff.go`). The game's port 65443 answers `{}` with 200 to every unknown
+path: that is not the dashboard.
 
 ## Authentication and authorization
 
@@ -130,7 +132,7 @@ sessions). `GET /staff`, `POST /staff {player, role}`, `DELETE /staff/{pid}`; au
 
 | Page | Shows / does | Endpoints | Tables / side effects |
 |---|---|---|---|
-| **Players** `#/players` | Account search (name or id prefix; sort name/rank/last_seen/created; filters online/banned; paging, limit max 200), online list, CSV export | `GET /players?q=&sort=&online=1&banned=1&offset=&limit=`, `GET /online` | `player_state`, `admin_bans`, `battle_results`, `player_ship_loadouts`. `last_seen` is `player_state.updated_at` |
+| **Players** `#/players` | Account search (name or id prefix; sort name/rank/last_seen/created; filters online/banned; paging, limit max 200), online list, CSV export | `GET /players?q=&sort=&online=1&banned=1&offset=&limit=`, `GET /online` | `player_state`, `admin_bans`, `battle_results`, `player_ship_loadouts`. `last_seen` is `player_state.last_seen` (`player_last_seen.go`: set at login and every 5 min while online) |
 | **Player** `#/player/<pid>` (hidden) | Everything about one account in tabs: Overview, Inventory & purchases, Ships & XP, Fleets & loadouts, Progress, Social, Matches, Moderation, Reports & telemetry. Hosts all the per-player actions below | `GET /players/{pid}/profile` (one call, each section bounded), `GET /players/{pid}`, `/players/{pid}/matches`, `/players/{pid}/audit` | See actions below |
 | **Moderation** `#/moderation` | Active bans, active mutes, a form to ban or mute by id, searchable audit log (action, text, target, dates, paging; limit 1-500) | `GET /bans`, `/mutes`, `/audit`; the ban/mute POSTs below | `admin_bans`, `admin_chat_mutes`, `admin_audit` |
 | **Fair play** `#/fairplay[/<battle_id>]` | Checks the battle-server mod reports per result (speed vs bots, reported vs measured damage), flags, reviews | `GET /fairplay`; `POST /fairplay/review` | `battle_result_stats` (`check_*` rows), `battle_results`, `fair_play_reviews`. A review is a **note only**: status `false_positive`/`watch`/`confirmed` (empty status deletes it), note up to 500 chars; audit `fair play review`. Nothing acts on the player. The flag thresholds in `fairPlayThresholds` are a **copy** of the mod's constants: keep in step with `battle-server-mod` |
@@ -187,8 +189,8 @@ and apply to the matchmaker at once; the environment gives the defaults and a "u
 - `backfill_window_s` / `backfill_modes` are shown read-only (env `DN_MATCH_BACKFILL_*`).
 - Audit `game modes` with `from`/`to`.
 
-**Balancing in detail** (`tune_editor.go`, `tune_reply.go`, `battle_tune.go`): only
-`WeaponsTune`, `ProjectilesTune`, `OfficersTune` are editable, and a value keeps its type.
+**Balancing in detail** (`tune_editor.go`, `tune_reply.go`, `battle_tune.go`): the tables
+`tuneEditableTable` accepts are editable (103 on 2026-12-22), and a value keeps its type.
 Edit goes to `tune_draft`; **publish** copies the draft into `tune_versions` as version
 `1.0.<id>`, which reaches (a) accounts in tune test mode `apply` and (b) battle servers from
 the next match, unless "battle servers" is switched off (`tune_battle_servers = 0`).

@@ -388,7 +388,17 @@ func (rw *responseWriter) WriteHeader(code int) {
 // 127.0.0.1 and passed its loopback checks, so the internet could call them
 // (found 2026-11-07; mmogbrain now also refuses forwarded requests). Cleaned
 // first, so /x/../battle/ is caught too.
+//
+// /admin (2026-12-22): the Server Admin dashboard. Its data needs the admin key
+// or a staff sign-in, but through here anybody could reach the sign-in page, and
+// everyone shares 127.0.0.1, so ten wrong passwords locked out every staff
+// member coming this way and the audit log named no address. It is opened on
+// this machine's own network (:8083) or through an SSH tunnel.
+// DN_GATEWAY_ADMIN=1 lets it through, for staff who sign in from elsewhere.
 func machineLocalPath(p string) bool {
 	p = path.Clean("/" + p)
+	if p == "/admin" || strings.HasPrefix(p, "/admin/") {
+		return os.Getenv("DN_GATEWAY_ADMIN") != "1"
+	}
 	return p == "/online" || p == "/battle" || strings.HasPrefix(p, "/battle/")
 }

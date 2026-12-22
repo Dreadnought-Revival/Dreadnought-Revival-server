@@ -11,7 +11,7 @@ func TestAdminMetricsFleets(t *testing.T) {
 	database := useTempMmogPlayerStateDB(t)
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	for _, q := range []string{
-		`INSERT INTO player_state(user_id,display_name,updated_at) VALUES
+		`INSERT INTO player_state(user_id,display_name,last_seen) VALUES
 			('p1','A','2026-12-13 10:00:00'),('p2','B','2026-12-13 10:00:00'),('p3','C','2026-11-01 10:00:00'),('p4','D','2026-12-13 10:00:00')`,
 		// Agosta T1, Dola T3, Gora T5 (base_ship_loadouts_gen.go)
 		`INSERT INTO player_ship_loadouts(user_id,loadout_id,native_loadout_id,precast_loadout_id,ship_id,loadout_name) VALUES

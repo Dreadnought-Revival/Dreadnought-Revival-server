@@ -7,6 +7,7 @@ Admin.page({
 #page-chat .cols { display: grid; grid-template-columns: 220px 1fr; gap: 12px; align-items: start; }
 #page-chat .chans { display: flex; flex-direction: column; gap: 2px; }
 #page-chat .chans button { text-align: left; display: flex; gap: 6px; align-items: baseline; }
+#page-chat .chans button .c { font-size: 12px; opacity: .75; white-space: normal; }
 #page-chat .chans button small { opacity: .7; margin-left: auto; }
 #page-chat .ln .t { white-space: nowrap; }
 #page-chat .chanSel { display: none; }
@@ -67,11 +68,15 @@ Admin.page({
     s.lastSeq = all.length ? all[all.length - 1].seq : 0;
 
     // channels
-    const chans = [{ channel: '', label: 'All channels', count: d.channels.reduce((a, c) => a + c.count, 0), last: '' }, ...d.channels];
+    const chans = [{ channel: '', label: 'All channels', count: d.total_messages, last: '' }, ...d.channels];
+    // Match rooms all read "Match" otherwise: mode, map and start tell them apart.
+    const roomInfo = (c) => (c.mode ? `${Admin.modeName(c.mode)}${c.map ? ' on ' + c.map : ''}` : '');
+    const startOf = (c) => { const t = Admin.parseTime(c.started); return isNaN(t) ? '' : new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
     $('chChans').replaceChildren(...chans.map((c) => el('button', { class: 'btn small' + (c.channel === s.channel ? ' on' : ''), type: 'button', title: c.channel || null,
       onclick: () => { s.channel = c.channel; s.before = 0; s.extra = []; $('chSel').value = c.channel; Admin.refresh(); } },
-      c.label, el('small', {}, fmt(c.count)))));
-    $('chSel').replaceChildren(...chans.map((c) => el('option', { value: c.channel }, `${c.label} (${fmt(c.count)})`)));
+      el('span', {}, c.label, c.mode ? el('div', { class: 'c' }, roomInfo(c) + ', ' + startOf(c)) : null), el('small', {}, fmt(c.count)))),
+      ...(d.total_channels > d.channels.length ? [el('div', { class: 'muted', style: 'padding:6px' }, `The newest ${fmt(d.channels.length)} of ${fmt(d.total_channels)} channels of the last 7 days.`)] : []));
+    $('chSel').replaceChildren(...chans.map((c) => el('option', { value: c.channel }, `${c.label}${c.mode ? ', ' + roomInfo(c) + ', ' + startOf(c) : ''} (${fmt(c.count)})`)));
     $('chSel').value = s.channel;
 
     // lines, oldest at the top so the newest is at the bottom

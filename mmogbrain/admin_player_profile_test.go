@@ -283,7 +283,7 @@ func TestAdminPlayersListFiltersAndPaging(t *testing.T) {
 		if err := seedMmogPlayerState(database, pids[i]); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := database.Exec(`UPDATE player_state SET display_name=?, current_rank=?, created_at=?, updated_at=? WHERE user_id=?`,
+		if _, err := database.Exec(`UPDATE player_state SET display_name=?, current_rank=?, created_at=?, last_seen=? WHERE user_id=?`,
 			fmt.Sprintf("Pilot-%02d", i+1), 10-i, sqlTime(-time.Duration(i)*time.Hour), sqlTime(-time.Duration(5-i)*time.Hour), pids[i]); err != nil {
 			t.Fatal(err)
 		}

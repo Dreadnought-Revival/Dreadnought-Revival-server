@@ -62,7 +62,7 @@ type adminMatchRow struct {
 // adminAPIMatches lists matches, newest first. Filters: mode= (exact
 // game_mode), status= (forming/active/ended), q= (a match or battle id prefix,
 // a player's pid prefix, or part of a player's name). Paging: limit= (default
-// 50, max 200) and before=<created_at of the last row seen>; the reply's
+// 50, max 200) and before=<next_before of the last page>; the reply's
 // "more" says whether a next page exists and "next_before" is its cursor.
 // Every key the first dashboard read (id, mode, map, status, started, ended,
 // fleet_type, results[]) is kept.
@@ -96,8 +96,16 @@ func adminAPIMatches(w http.ResponseWriter, r *http.Request) {
 		args = append(args, v)
 	}
 	if v := strings.TrimSpace(q.Get("before")); v != "" {
-		where = append(where, `m.created_at < ?`)
-		args = append(args, v)
+		// "<created_at>|<id>" of the last row seen: several matches can start in
+		// the same second, and created_at alone skipped the rest of them.
+		at, id, _ := strings.Cut(v, "|")
+		if id == "" {
+			where = append(where, `m.created_at < ?`)
+			args = append(args, at)
+		} else {
+			where = append(where, `(m.created_at < ? OR (m.created_at = ? AND m.id > ?))`)
+			args = append(args, at, at, id)
+		}
 	}
 	if v := strings.TrimSpace(q.Get("q")); v != "" {
 		if len(v) > 64 {
@@ -107,12 +115,18 @@ func adminAPIMatches(w http.ResponseWriter, r *http.Request) {
 		// A player is in a match through its results (battle_results.match_id is
 		// matches.battle_match_id, plus "-r<n>" for later rounds) or, while it
 		// is not over, its slots (rows are deleted when the match ends).
-		where = append(where, `(m.id LIKE ?||'%' ESCAPE '\' OR (m.battle_match_id<>'' AND m.battle_match_id LIKE ?||'%' ESCAPE '\')
-			OR EXISTS (SELECT 1 FROM battle_results b LEFT JOIN player_state p ON p.user_id=b.user_id
-				WHERE m.battle_match_id<>'' AND (b.match_id=m.battle_match_id OR b.match_id LIKE m.battle_match_id||'-r%')
-				AND (b.user_id LIKE ?||'%' ESCAPE '\' OR p.display_name LIKE '%'||?||'%' ESCAPE '\'))
-			OR EXISTS (SELECT 1 FROM match_slots s LEFT JOIN player_state p ON p.user_id=s.user_id
-				WHERE s.match_id=m.id AND (s.user_id LIKE ?||'%' ESCAPE '\' OR p.display_name LIKE '%'||?||'%' ESCAPE '\')))`)
+		//
+		// The players come first and the matches from them, each list built
+		// once. Until 2026-12-22 this asked "has this match a result of such a
+		// player?" for every match: 17,412 x 23,403 rows, over 40 seconds on the
+		// one database connection, with the whole game server waiting. No "r"
+		// occurs in a battle id, so the first "-r" is the round suffix.
+		where = append(where, `(m.id LIKE ?||'%' ESCAPE '\' OR (m.battle_match_id<>'' AND (m.battle_match_id LIKE ?||'%' ESCAPE '\'
+			OR m.battle_match_id IN (SELECT substr(b.match_id, 1, instr(b.match_id||'-r', '-r')-1) FROM battle_results b
+				WHERE b.user_id LIKE ?||'%' ESCAPE '\'
+				OR b.user_id IN (SELECT user_id FROM player_state WHERE display_name LIKE '%'||?||'%' ESCAPE '\'))))
+			OR m.id IN (SELECT s.match_id FROM match_slots s WHERE s.user_id LIKE ?||'%' ESCAPE '\'
+				OR s.user_id IN (SELECT user_id FROM player_state WHERE display_name LIKE '%'||?||'%' ESCAPE '\')))`)
 		args = append(args, esc, esc, esc, esc, esc, esc)
 	}
 	sqlWhere := ""
@@ -141,7 +155,7 @@ func adminAPIMatches(w http.ResponseWriter, r *http.Request) {
 	}
 	next := ""
 	if len(out) > 0 {
-		next = out[len(out)-1].Created
+		next = out[len(out)-1].Created + "|" + out[len(out)-1].ID
 	}
 	adminFillMatchResults(database, out)
 	writeAdminJSON(w, map[string]any{"matches": out, "more": more, "next_before": next})
@@ -162,8 +176,9 @@ func adminFillMatchResults(database *sql.DB, ms []*adminMatchRow) {
 		byID[m.ID] = m
 		if m.BattleID != "" {
 			byBattle[m.BattleID] = m
-			ids = append(ids, m.BattleID, m.BattleID)
-			conds = append(conds, `(b.match_id=? OR b.match_id LIKE ?||'-r%')`)
+			// A range, not LIKE ?||'-r%', which cannot use the index.
+			ids = append(ids, m.BattleID, m.BattleID, m.BattleID)
+			conds = append(conds, `(b.match_id=? OR (b.match_id>=?||'-r' AND b.match_id<?||'-s'))`)
 		}
 	}
 	if len(conds) > 0 {

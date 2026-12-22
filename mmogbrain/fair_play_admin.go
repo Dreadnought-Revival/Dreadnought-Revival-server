@@ -153,13 +153,17 @@ func adminAPIFairPlay(w http.ResponseWriter, r *http.Request) {
 		where = append(where, `b.match_id=?`)
 		args = append(args, v)
 	}
+	limit := 200 // "Show more" asks for a longer list, so the summary stays that of the list
+	if n, err := strconv.Atoi(q.Get("limit")); err == nil && n > 0 {
+		limit = min(n, 2000)
+	}
 	rows, err := database.Query(`SELECT b.match_id, b.user_id, b.created_at, COALESCE(m.game_mode,''), COALESCE(m.map,''),
 		b.fleet_type, b.outcome, b.damage, rv.status, COALESCE(rv.note,''), COALESCE(rv.actor,''), COALESCE(rv.updated_at,'')
 		FROM battle_results b
 		-- battle_results.match_id is the battle server's id (matches.battle_match_id)
 		LEFT JOIN matches m ON m.battle_match_id=b.match_id AND b.match_id<>''
 		LEFT JOIN fair_play_reviews rv ON rv.match_id=b.match_id AND rv.user_id=b.user_id
-		WHERE `+strings.Join(where, " AND ")+` ORDER BY b.created_at DESC, b.user_id LIMIT ?`, append(args, adminPageLimit(r, 200))...)
+		WHERE `+strings.Join(where, " AND ")+` ORDER BY b.created_at DESC, b.user_id LIMIT ?`, append(args, limit+1)...)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -185,6 +189,12 @@ func adminAPIFairPlay(w http.ResponseWriter, r *http.Request) {
 		byKey[[2]string{x.MatchID, x.PID}] = x
 	}
 	_ = rows.Close()
+	more := len(results) > limit
+	if more {
+		last := results[limit]
+		delete(byKey, [2]string{last.MatchID, last.PID})
+		results = results[:limit]
+	}
 
 	// The figures, per match of the page (one query per match, after the
 	// rows above are closed: the database has one connection).
@@ -263,7 +273,8 @@ func adminAPIFairPlay(w http.ResponseWriter, r *http.Request) {
 	}
 	summary := map[string]any{"listed": len(results), "flagged": flaggedN, "open": openN,
 		"reviewed": reviewedN, "by_flag": byFlag, "by_verdict": byVerdict}
-	out := map[string]any{"results": results, "thresholds": fairPlayThresholds, "modes": modes, "summary": summary}
+	out := map[string]any{"results": results, "thresholds": fairPlayThresholds, "modes": modes, "summary": summary,
+		"more": more, "limit": limit}
 	if pid := strings.TrimSpace(q.Get("pid")); pid != "" {
 		var checked, flagged, reviewed int
 		_ = database.QueryRow(`SELECT COUNT(*),

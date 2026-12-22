@@ -71,11 +71,11 @@
     $('mxOutcomes').replaceChildren(el('h3', {}, 'Results by outcome'),
       bars(Object.entries(m.outcomes).sort((a, b) => b[1] - a[1]).map(([o, n]) => ({ label: o, value: n })), { empty: 'No results.', color: 'var(--s4)' }));
 
-    $('mxBalance').replaceChildren(table(['Mode', { label: 'Decided matches', num: true }, { label: 'Team 0 won', num: true }, { label: 'Team 1 won', num: true }, { label: 'Team 0 share', num: true }, 'Balance'],
+    $('mxBalance').replaceChildren(table(['Mode', { label: 'Decided matches', num: true }, { label: 'Team 1 won', num: true }, { label: 'Team 2 won', num: true }, { label: 'Team 1 share', num: true }, 'Balance'],
       (m.team_balance || []).map((b) => {
-        const n = b.team0_wins + b.team1_wins; const share = n ? b.team0_wins / n : 0;
+        const n = b.team1_wins + b.team2_wins; const share = n ? b.team1_wins / n : 0;
         const verdict = n < 10 ? chip('too few matches') : Math.abs(share - 0.5) > 0.15 ? chip('lopsided', 'warn') : chip('even', 'good');
-        return [el('span', {}, modeName(b.mode), el('span', { class: 'muted' }, ` (${b.mode})`)), fmt(n), fmt(b.team0_wins), fmt(b.team1_wins), pct(b.team0_wins, n), verdict];
+        return [el('span', {}, modeName(b.mode), el('span', { class: 'muted' }, ` (${b.mode})`)), fmt(n), fmt(b.team1_wins), fmt(b.team2_wins), pct(b.team1_wins, n), verdict];
       }), 'No decided team matches in this range.'));
 
     $('mxRetention').replaceChildren(
@@ -103,7 +103,7 @@
       <section><h2>Game modes</h2><div id="mxModes"></div></section>
       <section><h2>Maps, ships and fleets</h2><div class="charts"><div class="chart" id="mxMaps"></div><div class="chart" id="mxShips"></div><div class="chart" id="mxFleets"></div><div class="chart" id="mxFleetPlayers"></div><div class="chart" id="mxFleetReached"></div><div class="chart" id="mxOutcomes"></div></div></section>
       <section><h2>Team balance</h2><div id="mxBalance"></div>
-        <div class="muted" style="margin-top:6px">A match counts for a team when that team has a winning result. Modes without two sides (Bootcamp, Onslaught) show only team 0.</div></section>
+        <div class="muted" style="margin-top:6px">Read from the players' results: a win counts for their team, a loss for the other one; draws are left out. In co-op modes (Bootcamp, Onslaught, Havoc) every player is on team 1 and team 2 is the bots.</div></section>
       <section><h2>Retention</h2><div class="grid" id="mxRetention"></div>
         <div class="muted" style="margin-top:6px">Accounts created in the range that played a match on the calendar day (UTC) after, or seven days after, the day they were created. Only accounts whose day has fully passed are counted; played = a reported match result, the only per-account activity history the server keeps.</div></section>
       <section><h2>Most active players</h2><div id="mxTop"></div></section>

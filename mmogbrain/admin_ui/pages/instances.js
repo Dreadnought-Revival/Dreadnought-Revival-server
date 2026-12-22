@@ -25,7 +25,7 @@
       // Who the server was started for, and who joined it later (match_members).
       const roster = i.roster || [];
       const names = (list) => list.length ? el('span', {}, ...list.flatMap((r, k) => [k ? ', ' : '', playerLink(r.pid, r.name),
-        r.late ? el('span', { class: 'muted' }, ' (' + when(r.assigned) + ')') : ''])) : '—';
+        r.late ? el('span', { class: 'muted' }, ' (', when(r.assigned), ')') : ''])) : '—';
       const started = names(roster.filter((r) => !r.late)), later = names(roster.filter((r) => r.late));
       const stop = el('button', { class: 'btn danger small', type: 'button', onclick: async (ev) => {
         if (!confirm(`Stop the battle server on port ${i.port}?\nPlayers in it are sent back to the hangar.`)) return;

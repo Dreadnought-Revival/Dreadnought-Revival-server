@@ -16,7 +16,7 @@ var playerPIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 // becomes an hour.
 func (h *Handler) AdminPlayers(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(`SELECT user_id,display_name,soft_currency,premium_currency,free_xp,current_rank
-		FROM player_state ORDER BY updated_at DESC`)
+		FROM player_state ORDER BY last_seen DESC`)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
 		return

@@ -169,24 +169,22 @@ func adminAPITelemetry(w http.ResponseWriter, r *http.Request) {
 	}
 	qv := r.URL.Query()
 	rt := strings.TrimSpace(qv.Get("rt"))
-	pidFilter := ""
+	pidFilter, nameFilter := "", ""
 	if v := strings.TrimSpace(qv.Get("pid")); v != "" {
 		pidFilter = adminFilterPID(v)
 	} else if q := strings.TrimSpace(qv.Get("q")); q != "" {
 		pidFilter = strings.ToLower(strings.ReplaceAll(q, "-", ""))
-		var byName string
-		if database.QueryRow(`SELECT user_id FROM player_state WHERE display_name=? LIMIT 1`, q).Scan(&byName) == nil {
-			pidFilter = byName
-		}
+		nameFilter = "%" + adminLikeEscape(q) + "%"
 	}
-	// Exact for pid=, prefix for q= (the old tab's behaviour).
-	pidSQL, pidArg := `(?='' OR t.user_id LIKE ?||'%' ESCAPE '\')`, adminLikeEscape(pidFilter)
+	// Exact for pid=; for q= an id prefix or a part of the name.
+	pidSQL, pidArgs := `(?='' OR t.user_id LIKE ?||'%' ESCAPE '\' OR t.user_id IN
+		(SELECT user_id FROM player_state WHERE display_name LIKE ? ESCAPE '\'))`, []any{pidFilter, adminLikeEscape(pidFilter), nameFilter}
 	if strings.TrimSpace(qv.Get("pid")) != "" {
-		pidSQL, pidArg = `(?='' OR t.user_id=?)`, pidFilter
+		pidSQL, pidArgs = `(?='' OR t.user_id=?)`, []any{pidFilter, pidFilter}
 	}
 	limit := adminPageLimit(r, 300)
 	where := pidSQL + ` AND (?='' OR t.rt=?)`
-	args := []any{pidFilter, pidArg, rt, rt}
+	args := append(append([]any{}, pidArgs...), rt, rt)
 	if b := adminBeforeID(r); b > 0 {
 		where += ` AND t.id<?`
 		args = append(args, b)
@@ -220,7 +218,7 @@ func adminAPITelemetry(w http.ResponseWriter, r *http.Request) {
 	if len(out) > limit {
 		out, more = out[:limit], true
 	}
-	if trows, err := database.Query(`SELECT t.rt, COUNT(*) FROM client_telemetry t WHERE `+pidSQL+` GROUP BY t.rt ORDER BY t.rt`, pidFilter, pidArg); err == nil {
+	if trows, err := database.Query(`SELECT t.rt, COUNT(*) FROM client_telemetry t WHERE `+pidSQL+` GROUP BY t.rt ORDER BY t.rt`, pidArgs...); err == nil {
 		for trows.Next() {
 			var t string
 			var n int

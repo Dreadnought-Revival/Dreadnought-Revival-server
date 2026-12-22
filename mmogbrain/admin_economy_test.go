@@ -125,9 +125,9 @@ func TestAdminMetricsAdditions(t *testing.T) {
 			('m2','b','TDM','/Game/Maps/MP/Glacier/MP_G_P','ended','2026-10-09T02:00:00Z'),
 			('m3','c','TDM','/Game/Maps/MP/Gorge/MP_X_P','ended','2026-10-08T02:00:00Z')`,
 		`INSERT INTO battle_results(match_id,user_id,team,outcome,created_at) VALUES
-			('a','p1',0,'win','2026-10-09 01:10:00'),('a','p2',1,'loss','2026-10-09 01:10:00'),
-			('b','p1',1,'win','2026-10-09 02:10:00'),('b','p2',1,'win','2026-10-09 02:10:00'),
-			('c','p1',1,'win','2026-10-08 02:10:00')`,
+			('a','p1',1,'win','2026-10-09 01:10:00'),('a','p2',2,'loss','2026-10-09 01:10:00'),
+			('b','p1',2,'win','2026-10-09 02:10:00'),('b','p2',2,'win','2026-10-09 02:10:00'),
+			('c','p1',1,'loss','2026-10-08 02:10:00')`,
 		`INSERT INTO battle_result_stats(match_id,user_id,stat,value) VALUES
 			('a','p1','time_Destroyer',300),('b','p1','time_Destroyer',100),('b','p2','time_Corvette',50),('a','p1','score',9)`,
 		// p1 created 10-07, played 10-08 = day 1: returned. p2 created 10-08: day 1 (10-09) is today, not
@@ -148,7 +148,7 @@ func TestAdminMetricsAdditions(t *testing.T) {
 		t.Errorf("ship classes: %+v", sc)
 	}
 	bal := m["team_balance"].([]adminMetricsBalance)
-	if len(bal) != 1 || bal[0].Team0Wins != 1 || bal[0].Team1Wins != 2 {
+	if len(bal) != 1 || bal[0].Team1Wins != 1 || bal[0].Team2Wins != 2 {
 		t.Errorf("balance: %+v", bal)
 	}
 	ret := m["retention"].(map[string]any)

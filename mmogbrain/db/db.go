@@ -755,6 +755,17 @@ var migrations = []string{
 	// The same for the per-match figures (247,552 rows): the Statistics
 	// screen (match_statistics.go) and the fair-play pages read them by player.
 	`CREATE INDEX IF NOT EXISTS battle_result_stats_user ON battle_result_stats(user_id, stat)`,
+	// When a player was last in the game (player_last_seen.go, 2026-12-22).
+	`ALTER TABLE player_state ADD COLUMN last_seen TEXT NOT NULL DEFAULT ''`,
+	// Filled from what is known: the latest of the account's creation, its last
+	// login day, its last match result, and updated_at -- unless an admin action
+	// on the account is what moved updated_at.
+	`UPDATE player_state SET last_seen = MAX(created_at,
+		CASE WHEN last_login_date<>'' THEN last_login_date||' 00:00:00' ELSE '' END,
+		COALESCE((SELECT MAX(b.created_at) FROM battle_results b WHERE b.user_id=player_state.user_id), ''),
+		CASE WHEN EXISTS (SELECT 1 FROM admin_audit a WHERE a.target=player_state.user_id
+			AND a.created_at BETWEEN datetime(player_state.updated_at,'-3 seconds') AND datetime(player_state.updated_at,'+3 seconds'))
+			THEN '' ELSE updated_at END)`,
 }
 
 func Open(path string) (*sql.DB, error) {

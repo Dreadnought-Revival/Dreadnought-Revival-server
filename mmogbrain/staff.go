@@ -179,10 +179,22 @@ func staffFromRequest(r *http.Request) staffActor {
 	return staffActor{role: staffRoleAdmin, ip: requestIP(r)}
 }
 
+// requestIP is the caller's address. A request the gateway on this machine
+// passed on comes from 127.0.0.1; its real address is the last entry of
+// X-Forwarded-For, the one the gateway added (earlier ones are whatever the
+// caller sent). From anywhere else the header is not believed.
 func requestIP(r *http.Request) string {
 	ip := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(ip); err == nil {
 		ip = host
+	}
+	if peer := net.ParseIP(ip); peer != nil && peer.IsLoopback() {
+		if list := r.Header.Values("X-Forwarded-For"); len(list) > 0 {
+			hops := strings.Split(list[len(list)-1], ",")
+			if fwd := net.ParseIP(strings.TrimSpace(hops[len(hops)-1])); fwd != nil {
+				return fwd.String()
+			}
+		}
 	}
 	return ip
 }

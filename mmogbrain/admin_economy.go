@@ -261,7 +261,7 @@ func adminCollectEconomy(database *sql.DB, days int, now time.Time) map[string]a
 		}
 	}, first.Unix())
 	var unclaimed int
-	_ = database.QueryRow(`SELECT COUNT(*) FROM player_daily_contracts WHERE state='completed'`).Scan(&unclaimed)
+	_ = database.QueryRow(`SELECT COUNT(*) FROM player_daily_contracts WHERE state='completed' AND paid=0`).Scan(&unclaimed)
 
 	sales := []adminEconomySale{}
 	nowUnix := now.Unix()

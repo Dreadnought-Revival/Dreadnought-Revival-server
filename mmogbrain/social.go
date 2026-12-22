@@ -1137,7 +1137,7 @@ func allPlayerIDs() []string {
 	if database == nil {
 		return nil
 	}
-	rows, err := database.Query(`SELECT user_id FROM player_state ORDER BY updated_at DESC LIMIT 1000`)
+	rows, err := database.Query(`SELECT user_id FROM player_state ORDER BY last_seen DESC LIMIT 1000`)
 	if err != nil {
 		return nil
 	}

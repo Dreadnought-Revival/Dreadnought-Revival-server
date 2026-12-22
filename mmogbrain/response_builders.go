@@ -67,6 +67,7 @@ func applyDailyLoginStreak(db *sql.DB, pid string) (streak, creditsBonus, freeXP
 	if db == nil {
 		return 0, 0, 0, 0
 	}
+	markPlayerSeen(db, pid)
 	today := time.Now().UTC().Format("2006-01-02")
 	var lastLogin string
 	var lastStreak int32
@@ -6199,7 +6200,7 @@ func tuneTablesInPriorityOrder() []tuneTable {
 func buildMmogTuneDocument() []byte { return buildMmogTuneDocumentVersion(liveTuneVersion()) }
 
 // buildMmogTuneDocumentVersion is the document with the given tune version
-// (tune_reply.go: the client's own "0.0.0" makes Set change nothing).
+// (tune_reply.go: the client's own version makes Set change nothing).
 func buildMmogTuneDocumentVersion(version string) []byte {
 	var b []byte
 	var stack []int

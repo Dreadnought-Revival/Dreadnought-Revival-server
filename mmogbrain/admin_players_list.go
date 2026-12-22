@@ -67,7 +67,7 @@ func adminAPIOnline(w http.ResponseWriter, _ *http.Request) {
 var adminPlayersSortSQL = map[string]string{
 	"name":      `p.display_name COLLATE NOCASE ASC, p.user_id`,
 	"rank":      `p.current_rank DESC, p.current_xp DESC, p.user_id`,
-	"last_seen": `p.updated_at DESC, p.user_id`,
+	"last_seen": `p.last_seen DESC, p.user_id`,
 	"created":   `p.created_at DESC, p.user_id`,
 }
 
@@ -76,8 +76,7 @@ var adminPlayersSortSQL = map[string]string{
 // banned=1 (an unexpired ban), offset, limit (default 100, max 200). Reply:
 // players (the keys the sidebar quick search reads: pid, name, rank, online,
 // banned, plus balances and counters), total (rows matching, before paging).
-// last_seen is player_state.updated_at: the row changes on every login,
-// reward and balance change, and the schema has no dedicated last-login time.
+// last_seen is the last time the player was in the game (player_last_seen.go).
 func adminAPIPlayers(w http.ResponseWriter, r *http.Request) {
 	database := currentMmogPlayerStateDB()
 	if database == nil {
@@ -131,7 +130,7 @@ func adminAPIPlayers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := database.Query(`SELECT p.user_id, COALESCE(p.display_name,''), p.current_rank, p.current_xp, p.free_xp,
-			p.soft_currency, p.premium_currency, p.created_at, p.updated_at,
+			p.soft_currency, p.premium_currency, p.created_at, p.updated_at, p.last_seen,
 			(SELECT COUNT(*) FROM player_ship_loadouts l WHERE l.user_id=p.user_id),
 			(SELECT COUNT(*) FROM battle_results b WHERE b.user_id=p.user_id),
 			(SELECT COUNT(*) FROM battle_results b WHERE b.user_id=p.user_id AND b.outcome='win'),
@@ -176,10 +175,9 @@ func adminAPIPlayers(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var x row
 		var fleetType int32
-		if rows.Scan(&x.PID, &x.Name, &x.Rank, &x.XP, &x.FreeXP, &x.Credits, &x.Premium, &x.Created, &x.Updated,
+		if rows.Scan(&x.PID, &x.Name, &x.Rank, &x.XP, &x.FreeXP, &x.Credits, &x.Premium, &x.Created, &x.Updated, &x.LastSeen,
 			&x.Ships, &x.Matches, &x.Wins, &x.Kills, &fleetType, &x.Banned, &x.Muted) == nil {
 			x.IsOnline = online[x.PID]
-			x.LastSeen = x.Updated
 			if fleetType > 0 {
 				x.Fleet = fleetTypeName(fleetType)
 			}
