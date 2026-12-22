@@ -870,7 +870,8 @@ func appendCustomRoomUserFields(b []byte, stack []int, u customRoomUser) ([]byte
 	b = protocol.AppendStringField(b, "slot", strconv.Itoa(u.slot))
 	b, stack = protocol.AppendObjectStart(b, stack, "info")
 	b = protocol.AppendStringField(b, "UnlockedFleetType", strconv.Itoa(customRoomFleetType(state, u.pid)))
-	b = protocol.AppendStringField(b, "Rank", strconv.Itoa(int(state.currentRank)))
+	// The 0-based ladder position, as everywhere else (clientRankPosition).
+	b = protocol.AppendStringField(b, "Rank", strconv.Itoa(int(clientRankPosition(state.currentXP))))
 	b = protocol.AppendStringField(b, "DisplayInfo", state.displayInfo)
 	b, stack = protocol.AppendObjectEnd(b, stack)
 	b = protocol.AppendStringField(b, "state", "0")

@@ -6567,49 +6567,10 @@ func appendMmogShipBonusEntry(b []byte, stack []int, name string, value int32) (
 	return b, stack
 }
 
-func buildMmogPlayersInformationPayload(playerPID string, payload []byte) []byte {
-	var b []byte
-	var stack []int
-	playerIDs := requestedMmogPlayerInfoIDs(playerPID, payload)
-
-	b = protocol.AppendStringField(b, "RT", "YA_GetPlayersInformation")
-	b = protocol.AppendStringField(b, "result", "ok")
-	b, stack = protocol.AppendArrayStart(b, stack, "infos")
-	for _, pid := range playerIDs {
-		state := mmogPlayerStateForPID(pid)
-		b, stack = appendMmogPlayerDisplayInfoEntry(b, stack, pid, state)
-	}
-	b, stack = protocol.AppendObjectEnd(b, stack)
-	b, _ = protocol.AppendObjectEnd(b, stack)
-	return b
-}
-
-func requestedMmogPlayerInfoIDs(playerPID string, payload []byte) []string {
-	ids := protocol.ExtractStringFields(payload, "ID", "PID", "PlayerID", "playerID", "")
-	if len(ids) == 0 {
-		ids = []string{playerPID}
-	}
-	requesterPID := normalizedPlayerStatePID(playerPID)
-	seen := map[string]struct{}{}
-	result := make([]string, 0, len(ids))
-	for _, id := range ids {
-		pid := protocol.NormalizePlayerPID(id)
-		if pid == "" {
-			pid = requesterPID
-		}
-		if _, ok := seen[pid]; ok {
-			continue
-		}
-		seen[pid] = struct{}{}
-		result = append(result, pid)
-	}
-	return result
-}
-
-func appendMmogPlayerDisplayInfoEntry(b []byte, stack []int, playerPID string, state mmogPlayerState) ([]byte, []int) {
+func appendMmogPlayerDisplayInfoEntry(b []byte, stack []int, playerPID string, info playerInformation) ([]byte, []int) {
 	b, stack = protocol.AppendUnnamedObjectStart(b, stack)
 	b = protocol.AppendStringField(b, "ID", normalizedPlayerStatePID(playerPID))
-	b = protocol.AppendStringField(b, "DisplayInfo", state.displayInfo)
+	b = protocol.AppendStringField(b, "DisplayInfo", info.displayInfo)
 	// Same restrictive tagged-union bug class documented elsewhere in this
 	// file — send numeric strings, not int32.
 	// Rank is the client's rank POSITION for this player's reputation (the same
@@ -6617,9 +6578,9 @@ func appendMmogPlayerDisplayInfoEntry(b []byte, stack []int, playerPID string, s
 	// the client uses it unchanged as the icon number and ladder index, so
 	// current_rank (1-based, up to 233 here) showed every squad member one rank
 	// too high and rank 52+ with no icon and no name. See clientRankPosition.
-	b = protocol.AppendStringField(b, "Rank", strconv.Itoa(int(clientRankPosition(state.currentXP))))
-	b = protocol.AppendStringField(b, "UnlockedFleetType", strconv.Itoa(1))
-	b = protocol.AppendBoolField(b, "Elite", false)
+	b = protocol.AppendStringField(b, "Rank", strconv.Itoa(int(clientRankPosition(info.currentXP))))
+	b = protocol.AppendStringField(b, "UnlockedFleetType", strconv.Itoa(int(info.fleetType)))
+	b = protocol.AppendBoolField(b, "Elite", info.elite)
 	b, stack = protocol.AppendObjectEnd(b, stack)
 	return b, stack
 }

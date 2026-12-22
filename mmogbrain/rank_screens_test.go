@@ -78,7 +78,8 @@ func TestPlayersInformationRankIsAnExistingClientRankPosition(t *testing.T) {
 		{currentRank: 233, currentXP: ladder[50] + 3000000},
 	}
 	for _, st := range cases {
-		b, _ := appendMmogPlayerDisplayInfoEntry(nil, nil, "a1000000000000000000000000000001", st)
+		b, _ := appendMmogPlayerDisplayInfoEntry(nil, nil, "a1000000000000000000000000000001",
+			playerInformation{currentXP: st.currentXP, fleetType: 1})
 		got, err := strconv.Atoi(protocol.ExtractStringField(b, "Rank"))
 		if err != nil {
 			t.Fatalf("rank %d: Rank field missing or not numeric", st.currentRank)
