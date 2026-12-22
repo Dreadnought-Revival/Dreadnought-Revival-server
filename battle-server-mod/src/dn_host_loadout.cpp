@@ -3014,6 +3014,7 @@ struct ConquestMatch {
   uint8_t *cps[16]; // the capture points SetUpCapturePoints found
   int numCps, ownerSyncs;
   float bestPotential; // highest TerritoryContribution ratio seen (diagnostic)
+  int defenceLookups;  // kills whose team's points were looked up (POINT DEFENDED)
 };
 static ConquestMatch g_ter = {};
 
@@ -3460,7 +3461,7 @@ static void ShipSpeedLog(uint8_t *gs) {
 // checks on their own. Every score update (10 s) this calls
 // CheckTerritoryConquered for each ship the GameState counts (gs+0x1E88), and
 // after a capture (0x55E0D0, below) CheckTerritoryCapturedPoint for each
-// controller of the new owner's ships in the point's radius -- the list the
+// player of the new owner's ships in the point's radius -- the list the
 // exe's own capture code builds for its owner-change delegate (0x542990:
 // m_pawnsWithinRange +0x420 of that team -> APawn::Controller).
 // The checks themselves are the game's: CheckTerritoryConquered scores when
@@ -3483,7 +3484,7 @@ static void ShipSpeedLog(uint8_t *gs) {
 #define OFF_GM_SCORING_MGR 0x740
 #define VT_SCORING_MGR_INIT 0x1E0
 #define OFF_CP_PAWNS_IN_RANGE 0x420              // TArray<APawn*> m_pawnsWithinRange
-#define TER_SCORING_EVENT_SIZE 0x40              // the checks read +0x08 (controller)
+#define TER_SCORING_EVENT_SIZE 0x40              // the checks read +0x08 (the player state)
 // GetPawnTerritoryPotentialClaimedPercentage (mgr, pawn, crowding factor):
 // pawn +0x854 (its claimed tiles / the grid, set by the GameState's ship pass
 // at 0x394E84) over pi r^2 / grid area, r from gs+0x2020 by ship class.
@@ -3561,11 +3562,76 @@ static void __fastcall HookCreateScoringMgrB(void *gm) {
     g_origCreateScoringMgrB(gm);
 }
 
-// One Territory check for one controller (the event's +0x08 weak pointer).
-static void TerCheckFor(void *mgr, uintptr_t rva, void *controller) {
+// One Territory check for one player (the event's +0x08 weak pointer). False
+// when the controller has no player state to score for (bots).
+//
+// The event names a PLAYER STATE, not a controller: the award function both
+// checks end in (0x41CF90) acts only on a YPlayerReplicationInfo or a
+// YNPCReplicationInfo and silently ignores anything else. Until 2026-12-22 the
+// controller was passed, so POINT SECURED and TERRITORY HELD never fired (0
+// awards in 581 captures with a capturer in range, 12-14..12-22). The game's
+// own kill events carry the player state, which is why HARVESTER worked. The
+// checks' other use of it, vtable +0x5C0 (its ship), forwards to the
+// controller's (YPlayerReplicationInfo 0x5B9E40).
+static bool TerCheckFor(void *mgr, uintptr_t rva, void *controller) {
+  uint8_t *c = (uint8_t *)controller;
+  if (!IsReadable(c + OFF_PC_PLAYER_STATE, 8))
+    return false;
+  uint8_t *pri = *(uint8_t **)(c + OFF_PC_PLAYER_STATE);
+  // Its owner (+0xC8) is what 0x5B9E40 forwards to; it must be this controller.
+  if (!IsReadable(pri, 0x941) || !ClassChainContains((UObjectMin *)pri, "YPlayerReplicationInfo") ||
+      *(void **)(pri + 0xC8) != controller)
+    return false;
   alignas(16) uint8_t ev[TER_SCORING_EVENT_SIZE] = {};
-  ((tWeakSet)(g_base + RVA_WEAK_PTR_SET))(ev + 8, controller);
+  ((tWeakSet)(g_base + RVA_WEAK_PTR_SET))(ev + 8, pri);
   ((tTerCheck)(g_base + rva))(mgr, ev);
+  return true;
+}
+
+// The points a team owns, for POINT DEFENDED (2026-12-22)
+//
+// The game's own check for it, CheckProtectCP (0x416430, bound to the kill
+// delegate), asks the game mode for the killer team's capture points at
+// 0x4166DC -> 0x158B930 (gm, TArray<AYCapturePoint*>* out, uint8 team). In
+// this exe that function is an empty stub (returns no points; the server
+// build's body is gone), so POINT DEFENDED never fired. It is shared by three
+// unrelated callers, so only the call from CheckProtectCP is answered, told
+// apart by its return address. The game does the rest: it skips locked points
+// (the home bases), measures the distance to the victim against the table's
+// 13000 and frees the list (0xBFC9C0).
+#define RVA_EMPTY_LIST_STUB 0x158B930
+#define RVA_PROTECT_CP_LIST_RETURN 0x4166E1
+typedef void *(__fastcall *tTeamPoints)(void *gm, TArrayIntMin *out, uint32_t team);
+static tTeamPoints g_origEmptyListStub = nullptr;
+
+static void *__fastcall HookEmptyListStub(void *gm, TArrayIntMin *out, uint32_t team) {
+  void *caller = __builtin_return_address(0);
+  void *ret = g_origEmptyListStub(gm, out, team);
+  if ((uintptr_t)caller != g_base + RVA_PROTECT_CP_LIST_RETURN)
+    return ret;
+  __try {
+    uint8_t t = (uint8_t)team;
+    if (!gm || gm != g_ter.gm || !g_ter.pointsReady || (t != 1 && t != 2))
+      return ret;
+    uint8_t *own[16];
+    int n = 0;
+    for (int i = 0; i < g_ter.numCps && n < 16; ++i)
+      if (IsReadable(g_ter.cps[i] + OFF_CP_OWNER, 1) && g_ter.cps[i][OFF_CP_OWNER] == t)
+        own[n++] = g_ter.cps[i];
+    if (!n)
+      return ret;
+    uint8_t **data = (uint8_t **)((tFMemoryMalloc)(g_base + RVA_FMEMORY_MALLOC))((size_t)n * 8, 0);
+    if (!data)
+      return ret;
+    memcpy(data, own, (size_t)n * 8);
+    out->data = (int32_t *)data;
+    out->num = out->max = n;
+    if (++g_ter.defenceLookups <= 3)
+      Logf("conquest scoring: a kill by team %d -- %d point(s) of that team handed to the POINT DEFENDED check", t, n);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("conquest scoring: EXCEPTION 0x%08X listing a team's points", GetExceptionCode());
+  }
+  return ret;
 }
 
 // CheckTerritoryConquered for every live ship the GameState counts.
@@ -3585,8 +3651,8 @@ static int TerContributionPass(uint8_t *gm, uint8_t *gs) {
     void *ctrl = *(void **)(pawn + OFF_PAWN_CONTROLLER);
     if (!ctrl || !(((tPawnGetHealth)(g_base + RVA_PAWN_GET_HEALTH))(pawn) > 0.0f))
       continue;
-    TerCheckFor(mgr, RVA_TER_CHECK_CONQUERED, ctrl);
-    ++calls;
+    if (TerCheckFor(mgr, RVA_TER_CHECK_CONQUERED, ctrl))
+      ++calls;
     // Diagnostic for "TerritoryContribution never awards" (0 of 3,890 checks
     // in the two 10-29 Skybridge matches): the check scores when this ratio
     // (the ship's claimed share over its potential, allies within their
@@ -3633,12 +3699,13 @@ static void __fastcall HookCpOnCaptured(void *cp, char silent) {
     void *mgr = TerritoryScoringManager(gm);
     if (!mgr)
       return;
+    int checked = 0;
     for (int i = 0; i < nCtrls; ++i)
-      TerCheckFor(mgr, RVA_TER_CHECK_CAPTURED_POINT, ctrls[i]);
-    g_ter.captureCalls += nCtrls;
-    Logf("conquest scoring: %s captured by team %d -- TerritoryCapturedPoint checked for %d capturer(s) of %d in range "
-         "(%s%s%s)", NameText(((UObjectMin *)cp)->Name) ? NameText(((UObjectMin *)cp)->Name) : "?", team, nCtrls, num,
-         nCtrls > 0 ? kinds[0] : "none", nCtrls > 1 ? ", " : "", nCtrls > 1 ? kinds[1] : "");
+      checked += TerCheckFor(mgr, RVA_TER_CHECK_CAPTURED_POINT, ctrls[i]);
+    g_ter.captureCalls += checked;
+    Logf("conquest scoring: %s captured by team %d -- TerritoryCapturedPoint for %d player(s) of %d capturer(s), %d in range "
+         "(%s%s%s)", NameText(((UObjectMin *)cp)->Name) ? NameText(((UObjectMin *)cp)->Name) : "?", team, checked, nCtrls,
+         num, nCtrls > 0 ? kinds[0] : "none", nCtrls > 1 ? ", " : "", nCtrls > 1 ? kinds[1] : "");
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     Logf("conquest scoring: EXCEPTION 0x%08X after a capture", GetExceptionCode());
   }
@@ -5323,6 +5390,14 @@ struct EventTotals {
   uint16_t counts[SCORING_EVENT_COUNT];
 };
 static EventTotals g_eventTotals[128] = {};
+// The counts of the last totals taken for the match result, per player: the
+// end-of-match stats page is built seconds later (BuildPlayerMatchStats).
+static struct {
+  void *pri;
+  DWORD at;
+  uint16_t counts[SCORING_EVENT_COUNT];
+} g_takenEventCounts[64] = {};
+static int g_takenEventNext = 0;
 static SRWLOCK g_eventTotalsLock = SRWLOCK_INIT;
 
 // ---------------------------------------------------------------------------
@@ -5547,6 +5622,10 @@ static bool TakeEventTotals(void *pri, int64_t *xp, int64_t *credits, int *event
       for (int i = 0; ev && i < SCORING_EVENT_COUNT && o + 16 < evSize; ++i)
         if (t.counts[i])
           o += _snprintf_s(ev + o, evSize - o, _TRUNCATE, "%s%d.%u", o ? "," : "", i, (unsigned)t.counts[i]);
+      auto &kept = g_takenEventCounts[g_takenEventNext++ % 64];
+      kept.pri = pri;
+      kept.at = GetTickCount();
+      memcpy(kept.counts, t.counts, sizeof(kept.counts));
       t = EventTotals{};
       found = true;
       break;
@@ -5554,6 +5633,22 @@ static bool TakeEventTotals(void *pri, int64_t *xp, int64_t *credits, int *event
   }
   ReleaseSRWLockExclusive(&g_eventTotalsLock);
   return found;
+}
+
+// How often a scoring event fired for this player in the match that is ending:
+// what is still being counted plus what went out with the result just now.
+static int MatchEventCount(void *pri, int event) {
+  int n = 0;
+  DWORD now = GetTickCount();
+  AcquireSRWLockExclusive(&g_eventTotalsLock);
+  for (auto &t : g_eventTotals)
+    if (t.pri == pri)
+      n += t.counts[event];
+  for (auto &k : g_takenEventCounts)
+    if (k.pri == pri && now - k.at < 60000)
+      n += k.counts[event];
+  ReleaseSRWLockExclusive(&g_eventTotalsLock);
+  return n;
 }
 
 static void TakeFairPlayChecks(const char *pid, uint8_t *pc, uint8_t *pri, char *path, size_t pathLen);
@@ -7251,7 +7346,16 @@ static PendingEomTransition g_pendingEom[128];
 // Rows: the three categories the PRI holds -- Kills (+0x848), Assists
 // (+0x858), "Damage with Modules" (DamageCausedByAbilities, +0x90C). Weapon
 // damage is one total on the PRI while the game splits it per target class, so
-// it is left out rather than split by guesswork. Labels are the English names
+// it is left out rather than split by guesswork.
+//
+// Conquest adds its four categories (12-15 by registration order after Healing
+// 11: ControlPointsCaptured, ControlPointDefenseKills,
+// TotalAmountTerritoryClaimed, TotalAmountTerritoryCleared), first and in the
+// table's m_priority order (30, 29, 25, 20). Captures and defence kills are the
+// POINT SECURED (55) and POINT DEFENDED (73) counts. GUESS: the two territory
+// rows show how often TERRITORY HELD (52) and HARVESTER (54) were earned; the
+// original's unit for an "amount" of territory is unknown.
+// Labels are the English names
 // in DN_PlayerMatchStatistics_DT. Comparison PureStat: the value alone (no
 // average to compare against). The label FText is made by the engine's own
 // Conv_StringToText body (thunk 0x1E63460 -> 0x19D21F0, FText* (FText* out,
@@ -7267,9 +7371,16 @@ static int BuildPlayerMatchStats(uint8_t *pri, TArrayIntMin *out) {
     uint8_t id;
     const wchar_t *label;
     float value;
-  } rows[3];
+  } rows[7];
   int n = 0;
   __try {
+    uint8_t *gs = GameStateForPRI(pri);
+    if (gs && g_ter.gm && ClassChainContains((UObjectMin *)gs, "YGameState_TER")) {
+      rows[n++] = {12, L"Control Points Captured", (float)MatchEventCount(pri, 55)};
+      rows[n++] = {13, L"Control Point Defense Kills", (float)MatchEventCount(pri, 73)};
+      rows[n++] = {15, L"Enemy Territory Cleared", (float)MatchEventCount(pri, 54)};
+      rows[n++] = {14, L"Territory Claimed", (float)MatchEventCount(pri, 52)};
+    }
     rows[n++] = {2, L"Kills", (float)*(int32_t *)(pri + OFF_PRI_KILLS)};
     rows[n++] = {1, L"Assists", (float)*(int32_t *)(pri + OFF_PRI_ASSISTS)};
     rows[n++] = {9, L"Damage with Modules", *(float *)(pri + OFF_PRI_DAMAGE_ABILITIES)};
@@ -13852,6 +13963,8 @@ static DWORD WINAPI Startup(LPVOID) {
                       (void *)&HookCreateScoringMgrB, (void **)&g_origCreateScoringMgrB);
   InstallSwitchedHook("conquest capture (YCapturePoint::OnCaptured: point owner + capture score)",
                       RVA_CP_ON_CAPTURED, (void *)&HookCpOnCaptured, (void **)&g_origCpOnCaptured);
+  InstallSwitchedHook("conquest POINT DEFENDED (the team's points for CheckProtectCP)", RVA_EMPTY_LIST_STUB,
+                      (void *)&HookEmptyListStub, (void **)&g_origEmptyListStub);
   InstallSwitchedHook("conquest / te spawns (YGameMode player-start chooser)", RVA_GM_CHOOSE_PLAYER_START,
                       (void *)&HookChoosePlayerStart, (void **)&g_origChoosePlayerStart);
   InstallSwitchedHook("team option (YGameMode_Multiplayer SetTeamFromName: \"1\"/\"2\"/\"3\" -> \"TEAMn\")",
