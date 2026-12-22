@@ -177,7 +177,7 @@ func TestAdminTeamSizes(t *testing.T) {
 	if rec := adminPost(r, "/admin/api/modes", "test-admin-key", `{"max_players":20}`); rec.Code != http.StatusOK {
 		t.Fatalf("cap 20: %d", rec.Code)
 	}
-	for q, want := range map[string]int{"TDM": 16, "BC": 3, "Havoc": 4, "TE": 10} {
+	for q, want := range map[string]int{"TDM": 16, "BC": 3, "Havoc": 4, "TE": 16} {
 		if got := mm.MaxPlayersFor(q); got != want {
 			t.Errorf("max players for %s = %d, want %d", q, got, want)
 		}
@@ -195,7 +195,7 @@ func TestAdminTeamSizes(t *testing.T) {
 	if rec := adminPost(r, "/admin/api/modes", "test-admin-key", `{"team_sizes":{"TDM":null}}`); rec.Code != http.StatusOK {
 		t.Fatalf("reset: %d", rec.Code)
 	}
-	if n, set := matchmaker.TeamSizeFor("TDM"); n != 5 || set {
-		t.Errorf("after reset TDM team size %d (set %v), want default 5", n, set)
+	if n, set := matchmaker.TeamSizeFor("TDM"); n != 8 || set {
+		t.Errorf("after reset TDM team size %d (set %v), want default 8", n, set)
 	}
 }

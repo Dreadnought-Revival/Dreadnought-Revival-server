@@ -377,6 +377,19 @@ points T1 .. (kills ..) T2 .. / 300`, and the end as `onslaught: team N
 reached 300 points`. If no `onslaught:` line appears in an Onslaught match, the
 mode's kills do not go through `0x375F30` and the hook does nothing.
 
+### Scoring manager and AI ship awards (2026-12-22)
+
+The client build gives Onslaught the plain multiplayer scoring manager, so no AI
+ship kill ever paid (0 FighterKill / AssaultShipKill / CommandShipKill in 361
+results) and Suppression, which the plain manager awards, did. The mod now
+creates the server build's own `YScoringEventManager_Invasion` (class
+`0x614950`), whose handlers award events 15-17 and the assists 18-20. Log:
+`onslaught scoring: game mode ... scoring manager ... (... enabled 1)`. Also:
+wrecks no longer count as living AI ships (replacements came late), and the
+"command ship spawned" notice reaches the clients (`command ship spawn notice`).
+Smoke mode has a command ship destroy an AI ship every 4 s; the awards to a
+player need a played match.
+
 ## Onslaught AI ships
 
 Onslaught's fighters, assault ships and command ship
@@ -1226,8 +1239,8 @@ before a null pointer (`0xfffffff8`). The other readers (0x57CD40, 0x3A08C0,
 0x369BB0) check the count. The TE section now keeps the round being played as
 the open last entry (winner 0 until it ends): `te: round N entry opened in
 m_rounds`. The guard also runs with the rounds switched off. The per-round kill
-records (+8) are not written, so Predator never fires (GUESS: the stripped game
-mode added them). Smoke host: entry opened, table loaded, no exceptions. NOT
+records (+8) are not written, so that scorer never fires (GUESS: the stripped game
+mode added them); since 2026-12-22 the mod awards the event itself. Smoke host: entry opened, table loaded, no exceptions. NOT
 verified in a played TE match.
 
 **Team Elimination: bots fill once, then no respawns** (changed 2026-09-29).
@@ -1262,7 +1275,8 @@ bots refill through the spawner, and `ClientNewRoundStarts` goes out. At 2
 round wins the winner is set and the match ends. The kill limit is lifted, and
 the winner at the match timer is the team with more round wins. Source comment
 "Team Elimination rounds" lists the evidence and the GUESSES: timeout winner,
-durations, RPC parameter meanings, surviving bots left in place.
+durations, RPC parameter meanings. (Changed 2026-12-22, see "round reset"
+below: surviving bots no longer stay in place, and the mod refills the bots.)
 
 Log, per match: `te: match ... rounds armed`, `te: round N started`,
 `te: round N -- <pc> lost its ship ... fighters until the next round`,
@@ -1289,6 +1303,39 @@ found and fixed the next day:
 VERIFIED 2026-10-29 in the host logs: since the 10-26 crash fix, about 10 TE
 matches have opened round 1. In the 06:33 Space01 match, two rounds ran, the player flew fighters after losing the ship, the filter was
 re-applied once ("WAS CLEARED"), and the match ended 2-0.
+
+**Team Elimination round reset, clock, ready-up, bots in the HUD, ribbons**
+(2026-12-22, from an audit of 120 matches):
+
+- **Round reset.** Survivors used to stay where they were, damaged, and in 141
+  of 152 later rounds no destroyed bot was back at the start: a bot's respawn
+  time (info actor `+0x54C`) only runs while the spawner is on. Now, when the
+  result has been shown, all bot ships are removed with `AActor::Destroy`
+  (`0x1716740`, the call `SpawnPlayer` itself uses for a swapped ship: no kill,
+  no score) and the mod refills both teams (`0x3822F0`, 4 a second). Bots of the
+  winning team get the ship they had, the others a new one. They wait, AI halted
+  (`+0xAFA`), until the round starts, and the round waits up to 12 s for full
+  teams. GUESS: that the original gave everyone a new ship.
+- **Match clock.** `m_maxMatchTime` is 20 minutes and a round 11, so the clock
+  could end round 3 (seen once, 1-1 became a draw, and the mod even started
+  round 4). Rounds 1-3 now start with at least 12 minutes on the clock, and
+  nothing runs after the match is over.
+- **Ready-up.** The client sends `ServerPlayerReadyUpForMatch` (exec `0x772380`)
+  between rounds, not Havoc's `ServerReadyUpPlayerForNextWave`.
+- **Team HUD** lists the bots too (info actors gm `+0x9A0`, spotted `+0x669`).
+- **Ribbons.** Finisher, Bold (`Fearless`) and Ace (`Predator`) are awarded by
+  the mod from the round's kills, Man Of The Day for the last kill of the
+  deciding round.
+- When the game's start chooser finds nothing, the mod's own pick is always
+  used, and a start is not handed out twice within 8 s.
+
+Log: `te: round N -- n bot ship(s) of the last round removed`, `te: round N --
+bots at the start: team 1 8 of 8, team 2 8 of 8 (...)`, `te: round N -- match
+clock a s -> b s`, `te: ... READY for the next round`, `te: team HUD -> n
+player(s) and m bot(s)`, `te: round N ribbon -- ...`. `dn_host_te_smoke.txt`
+now plays three rounds with bots only (2-1). First live match 2026-12-22: three
+rounds, bots 7 of 7 and 8 of 8 at the round starts, no exceptions; the ribbons
+and the ready-up are not yet confirmed.
 
 **Team Elimination sides, fighters, winners, ready-up, team HUD** (2026-10-29;
 switches `dn_host_no_te_spawns.txt`, `dn_host_no_te_winner_lock.txt`,
@@ -1328,7 +1375,8 @@ The mod now:
 - lets the chooser use only ALL/TE starts, and only the jet starts for an
   eliminated player;
 - gives a round winner the same ship back for the next round;
-- starts the round early once every human has readied up;
+- starts the round early once every human has readied up (never worked until
+  2026-12-22: it listened to the wrong RPC, see below);
 - sends the team list whenever it changes, and clears `m_isSpotted` at each
   round start.
 
@@ -1574,7 +1622,31 @@ Expected log, once per match: `fair play: speed check running for game mode
 ...; damage dealt: reported R, measured M ...; received: ...`, with
 `-- FLAG ...` when a check trips.
 
+## Kill credit, MVP and Cut The Lifeline (2026-12-22)
+
+- **Contract kills** follow the scoreboard: every CaptainKill event counts (the
+  final blow, or more than half of the ship's health in damage), not only the
+  final blow. THEORY: the original did the same.
+- **MVP** goes to the player with the most XP from scoring events, the game's
+  own rule (`0x3F12F0`), not the highest score. Log: `ribbons: MVP -> ... event XP`.
+- **Cut The Lifeline** (event 37): the heal function `0x59CDA0` notes the healed
+  player instead of the healer, so the ribbon could never be earned. The mod
+  adds the healer. Log: `lifeline: a player healed ...`.
+
 ## Turbo TDM modifiers (TurboTDM hosts only, added 2026-10-16)
+
+Changed 2026-12-22: every ship now gets `ModifierTurbo` (the speed and damage
+below, plus -50% module cooldown, +250% projectile speed and `Buff(Turbo)`, the
+HUD icon) and `ModifierFireRate`. The April 2021 update removed the fire rate
+buff from Turbo; it is kept here by choice. Clear Feats and Desperate Measures
+spare `ModifierTurbo` only, so the fire rate is put back within a second (log:
+`turbo modifiers: fire rate was ...`). Also on Turbo hosts: a bot's ship tier is
+the nearest one its list has (`turbo bots: tier 4 asked ... -> tier 5`; the
+game's fallback ignored the two-per-class limit), and the fair-play speed flag is
+off (+600% thrust tripped it). `DN_HOST_TURBO_SMOKE=1` (test) clears and restores
+the fire rate on AI ships. Maps: the rotation plus Site 23.
+
+Before that:
 
 Turbo TDM's only difference from TDM is three feats on every ship, from
 `DN_GameModifiers_DT` row `YGMT_TURBO_TDM`: `ModifierSpeed` (+600%
@@ -1750,11 +1822,28 @@ Stage 2 (2026-10-19), from GameState_Havoc_BP / PVE_HordeManager_BP bytecode
 - **XP**: `StarterXP` 750 once (a DoOnce in the BP), XP drops 275 / boss 750
   (pickup BPs), and `m_monsterKillXP` 25 per wave enemy killed (the scoring
   row HavocXPKill scores the same 25; GUESS: paid to the group).
+- **Scoring events** (2026-12-22): 68 HavocXPKill (25) to the player who made
+  the kill, 69 HavocXPPickup (275) / 70 HavocXPBossPickup (750) to every player
+  (GUESS). Nothing in the exe fires them. Score only: mmogbrain pays Havoc by
+  the wave reached (`mmogbrain/havoc.go`, GUESS), not by event XP. Log:
+  `havoc: scoring row 68 loaded`, `HAVOC KILL scored`, `pickup of 275 XP`.
+- **Reinforcements** (2026-12-22): the horde manager sends a wave's second
+  group when it has counted enough kills in `OnEnemyNPCKilled`, which only
+  server code called. The mod calls it for each death. Log: `REINFORCEMENTS`.
+- **Enemy modifiers switch on** (2026-12-22): a feat added to a ship only starts
+  if its feats component is marked as "entered the match" (+0x1A9), which the
+  game does for ships with a player state. Havoc's enemies have none, so every
+  wave modifier and permanent boost was added and never started. The mod sets
+  the flag. Smoke host: max health 30000 -> 31500 -> 33075 with two
+  HVC_PEM_EnemyHealthBoost5, 30000 before. Repeated boosts stack
+  (`m_stackOnAdding`, true in the tables, is not read by the tune lookup).
+  Health adds up; a damage boost has no `Stacks()` and counts once.
 - **Wave index** follows the game state, so the horde manager's loop
   (`SetWaveIndex` back to `WaveToLoopBackTo`) works; `m_wavesReached` is left
   to the BP's real `IncrementWavesReached`.
-- **Wave modifiers**: 2 per wave from `DN_HavocModifiers_DT` (weights, wave
-  range, excludes; "BossWave" on 7/12/17/22; GUESS: weighted random), sent with
+- **Wave modifiers**: 1 per wave up to wave 6 and 2 from wave 7 (since
+  2026-12-22, from the ruleset's `m_waveModifierImpactSetup`; GUESS: impact is a
+  budget), from `DN_HavocModifiers_DT` (weights, wave range, excludes; "BossWave" on 7/12/17/22; GUESS: weighted random), sent with
   `ClientUpdateActiveWaveModifier`, feats on the affected side's ships for the
   wave (`AddFeat` / `RemoveFeat` `0x359770`). **Permanent enemy modifiers**
   (`DN_HavocPermanentEnemyModifiers_DT`, from wave 3) on every enemy ship.
@@ -1773,7 +1862,8 @@ Stage 2 (2026-10-19), from GameState_Havoc_BP / PVE_HordeManager_BP bytecode
   and ends the match 6 s later (EndMatch, enemy team wins).
 
 Smoke-tested headless (`dn_host_havoc_smoke.txt` + `dn_host_havoc_fast_waves.txt`,
-test switches): 3 waves with modifiers on/off every enemy, permanent boosts from
+test switches; since 2026-12-22 the test starts at wave 4 and destroys an enemy
+every 2 s): 3 waves with modifiers on/off every enemy, permanent boosts from
 wave 3, game over and EndMatch without a fault; the host then loaded
 `Launch_P` 6 s after EndMatch (not seen on PvP hosts; to watch with players).
 

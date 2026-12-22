@@ -176,8 +176,8 @@ func TestBackfillSkipsAMatchWithAResult(t *testing.T) {
 // is 8 a side, so a 5-human TDM ran 8 against 8); co-op queues only when set.
 func TestHostTeamSize(t *testing.T) {
 	for _, q := range []string{"TDM", "PodTDM", "TE", "TER", "Territory", "Onslaught"} {
-		if size, max := HostTeamSize(q); size != 5 || max != 10 {
-			t.Errorf("%s: %d/%d, want 5/10 (the original 5 against 5)", q, size, max)
+		if size, max := HostTeamSize(q); size != 8 || max != 16 {
+			t.Errorf("%s: %d/%d, want 8/16 (8 against 8)", q, size, max)
 		}
 	}
 	for _, q := range []string{"BC", "TM", PvEGameMode, HavocGameMode} {

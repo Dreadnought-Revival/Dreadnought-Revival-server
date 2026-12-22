@@ -190,8 +190,17 @@ var tdmMaps = append(append([]GameMap{}, availableMaps...),
 	GameMap{Name: "Amirani", Path: "/Game/Maps/MP/Amirani/MP_Amirani_P"},
 	GameMap{Name: "Elysium", Path: "/Game/Maps/MP/Paradise/MP_Paradise_P"})
 
+// turboMaps: the rotation plus Site 23 (MP_Derelict_P). The launch notes
+// (2021-02-25) make Site 23 the Turbo map, and a tester remembered it so
+// (2026-10-08); it holds 150 TDM starts and Bootcamp hosts run it. Turbo has no
+// sublevel of its own on any map. GUESS: whether the rotation's other maps were
+// ever in Turbo; Rings of Saturn (Space01) was added in April 2022.
+var turboMaps = append(append([]GameMap{}, availableMaps...),
+	GameMap{Name: "Derelict", Path: "/Game/Maps/MP/Derelict/MP_Derelict_P"})
+
 var mapsByGameMode = map[string][]GameMap{
 	"TDM":       tdmMaps,
+	"TurboTDM":  turboMaps,
 	"Onslaught": onslaughtMaps,
 	"TM":        {{Name: "Highlands", Path: "/Game/Maps/MP/Highlands/MP_Highlands_P"}},
 	"TMBasic":   {{Name: "Highlands", Path: "/Game/Maps/MP/Highlands/MP_Highlands_P"}},

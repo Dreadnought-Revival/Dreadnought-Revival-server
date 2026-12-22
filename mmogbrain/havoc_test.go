@@ -154,3 +154,39 @@ func plainHeroForTest() int32 {
 	}
 	return 0
 }
+
+// A Havoc run pays by the wave it reached, and event_xp (its events carry
+// score only) does not switch it to the PvP final rules.
+func TestHavocPaysByWave(t *testing.T) {
+	database := useTempMmogPlayerStateDB(t)
+	const pid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if err := seedMmogPlayerState(database, pid); err != nil {
+		t.Fatal(err)
+	}
+	pay := func(match string, waves int) (credits int) {
+		t.Helper()
+		if _, err := database.Exec(`INSERT INTO matches(id,game_mode,map,battle_match_id) VALUES(?,?,?,?)`, "m-"+match, "Havoc", "HVC_Map1", match); err != nil {
+			t.Fatal(err)
+		}
+		if waves > 0 {
+			if _, err := database.Exec(`INSERT INTO havoc_runs(match_id,user_id,score,waves) VALUES(?,?,?,?)`, match, pid, 100, waves); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req := httptest.NewRequest(http.MethodGet, "/battle/result?match="+match+"&pid="+pid+"&team=1&final=2&event_xp=0&event_credits=0&score=900&ev=68.6", nil)
+		req.RemoteAddr = "127.0.0.1:5555"
+		rec := httptest.NewRecorder()
+		battleResultHandler(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d %s", match, rec.Code, rec.Body.String())
+		}
+		if err := database.QueryRow(`SELECT credits FROM battle_results WHERE match_id=? AND user_id=?`, match, pid).Scan(&credits); err != nil {
+			t.Fatal(err)
+		}
+		return credits
+	}
+	left, one, three, eight, twenty := pay("w0", 0), pay("w1", 1), pay("w3", 3), pay("w8", 8), pay("w20", 20)
+	if left != one || one <= 0 || three < 3*one-3 || eight <= 2*three || twenty != three*havocPayCap/havocPayWave {
+		t.Fatalf("credits by wave: left %d, 1: %d, 3: %d, 8: %d, 20: %d", left, one, three, eight, twenty)
+	}
+}

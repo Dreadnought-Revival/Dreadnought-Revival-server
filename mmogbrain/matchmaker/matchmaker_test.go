@@ -67,3 +67,14 @@ func TestOnslaughtUsesTheRegularMaps(t *testing.T) {
 		}
 	}
 }
+
+// Turbo TDM runs the rotation plus Site 23 (Derelict), its map at launch.
+func TestTurboTDMAddsSite23(t *testing.T) {
+	maps := mapsByGameMode["TurboTDM"]
+	if len(maps) != len(availableMaps)+1 {
+		t.Fatalf("TurboTDM maps %v, want the %d rotation maps plus Derelict", maps, len(availableMaps))
+	}
+	if last := maps[len(maps)-1]; last.Path != "/Game/Maps/MP/Derelict/MP_Derelict_P" {
+		t.Errorf("TurboTDM is missing Site 23: %v", maps)
+	}
+}

@@ -141,8 +141,8 @@ func TeamsIn(queued string) int {
 }
 
 // DefaultTeamSize is the most humans per team a queue took before team sizes
-// could be set (2026-11-07): PvP 5 a side (the 10-player cap), co-op modes
-// the whole 10-player cap on one team, PvE and Havoc one team of 5.
+// could be set (2026-11-07): PvP 8 a side (5 until 2026-12-22, see
+// HostTeamSize), co-op modes 10 on one team, PvE and Havoc one team of 5.
 func DefaultTeamSize(queued string) int {
 	switch {
 	case queued == PvEGameMode || queued == HavocGameMode:
@@ -150,7 +150,7 @@ func DefaultTeamSize(queued string) int {
 	case TeamsIn(queued) == 1:
 		return 10
 	}
-	return 5
+	return 8
 }
 
 // SetTeamSizeOverride sets a queue's max humans per team; nil goes back to
@@ -195,9 +195,9 @@ func maxPlayersFor(queued string, overallCap int) int {
 // PvP queues always send theirs, the default included. The host's own size
 // is 8 a side in every mode (host logs, "team size 8", 2026-11-17), so a
 // TDM match the dashboard showed as 5 per team ran 8 against 8 -- 16 ships
-// -- with bots filling what the 5-human cap left. The original PvP modes
-// were 5 against 5, the size the client's game-mode rows carry
-// (clientGameModeConfigs). DNTeamSize itself is verified live in TDM (10 a
+// -- with bots filling what the 5-human cap left. The default was 5 until
+// 2026-12-22, after the client's game-mode rows (clientGameModeConfigs); the
+// game's store page says 8v8, and so does the host's own size. DNTeamSize itself is verified live in TDM (10 a
 // side on 2026-11-15, 20 on 2026-11-07).
 //
 // Co-op queues (one team: Onslaught, Proving Grounds, Training, PvE, Havoc)

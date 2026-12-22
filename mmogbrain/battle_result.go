@@ -461,7 +461,12 @@ func battleResultHandler(w http.ResponseWriter, r *http.Request) {
 		rewards.ribbonCredits += paidEventCR
 	}
 	var playXP, playCR int32
-	if v := strings.TrimSpace(q.Get("event_xp")); v != "" && os.Getenv("DN_REWARD_EVENT_XP") != "0" {
+	if scoringMode == havocScoringMode {
+		// Havoc pays by the wave reached (havoc.go), not by event XP: its
+		// events carry score only, so the final rules would pay next to nothing.
+		waves := havocWavesReached(currentMmogPlayerStateDB(), match, pid)
+		rewards = rewards.forHavocWaves(waves)
+	} else if v := strings.TrimSpace(q.Get("event_xp")); v != "" && os.Getenv("DN_REWARD_EVENT_XP") != "0" {
 		eventXP = int32(num("event_xp"))
 		if params := originalScoringParams(); params != nil {
 			// The live game's final rules (final_rewards.go): play time with

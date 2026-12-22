@@ -139,8 +139,8 @@ func originalScoringTable() []originalScoringRow {
 // fires the event itself: AlliedBuffPod_Parent_Pickup_BP's
 // AwardPickedUpScoringEvent calls FireScoringEventForPlayer (thunk 0x74C560 ->
 // PC vtable +0xFD0 = 0x5782B0 -> the game mode's scoring manager) for the
-// picking player, with PickedUpScoringEventType YSEID_PODTDMPickup on six of
-// the seven pods (the Armor pod keeps the parent's Invalid and pays nothing).
+// picking player, with PickedUpScoringEventType YSEID_PODTDMPickup. All seven
+// pods pay, Armor included (audit 2026-12-22; this comment said six before).
 // Without a row the host found no reward: no PODTDMPickup was ever counted
 // in 41 Space02 matches (2026-10-08..10-29). The "every 3 pods" bonus rides on
 // the ribbon half (EventsForRibbon 3), which mmogbrain pays per ribbon; the
@@ -225,6 +225,11 @@ func scoringModeCode(gameMode string) string {
 		return "TE"
 	case "tm":
 		return "TM"
+	case "havoc", "hvc":
+		// Until 2026-12-22 Havoc fell through to TDM: its results carried a
+		// Match Finish ribbon and TDM's values. It has its own three rows
+		// (HavocXPKill/Pickup/BossPickup), which carry score only.
+		return havocScoringMode
 	}
 	return "TDM"
 }

@@ -436,7 +436,8 @@ func newRouter(h *handlers.Handler, secret []byte, adminKey, internalAPIKey stri
 
 // configureMatchAutoscale sizes matches by who is around instead of a fixed
 // PLAYERS_PER_MATCH: a match waits for every player who is online and not in a
-// battle (capped at DN_MATCH_MAX_PLAYERS, default 10 = the host's -maxplayers),
+// battle (capped at DN_MATCH_MAX_PLAYERS, default 16 = 8 against 8; it was 10
+// until 2026-12-22, so six places of an 8v8 match always went to bots),
 // or DN_MATCH_MAX_WAIT (default 60s) after its first player queued. A lone
 // player still starts at once; two players online land in ONE match instead of
 // two private ones. DN_MATCH_AUTOSCALE=0 restores the fixed size.
@@ -471,7 +472,7 @@ func configureMatchAutoscale(mm *matchmaker.Matchmaker, log *logrus.Logger) {
 		log.WithField("players_per_match", mm.PlayersPerMatch).Info("matchmaker: fixed match size (DN_MATCH_AUTOSCALE=0)")
 		return
 	}
-	maxPlayers := 10
+	maxPlayers := 16
 	if v, err := strconv.Atoi(os.Getenv("DN_MATCH_MAX_PLAYERS")); err == nil && v > 0 {
 		maxPlayers = v
 	}

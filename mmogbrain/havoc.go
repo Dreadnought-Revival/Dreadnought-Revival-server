@@ -216,3 +216,38 @@ func havocUnlockRefusal(pid string, itemID int32) string {
 	}
 	return fmt.Sprintf("havoc unlockable: summed Havoc score %d of %d", sum, threshold)
 }
+
+// havocScoringMode is the host's scoring code for Havoc (GameModes "HVC").
+const havocScoringMode = "HVC"
+
+// havocPayWave is the wave at which a Havoc run pays the loss base every run
+// paid before 2026-12-22, whatever its length: a run lost in wave 1 (39% of
+// them, about 4 minutes) paid the same as one that reached wave 8 (25 minutes).
+// GUESS, both numbers: the original's per-run credits and XP are not in the
+// client data; 2017 press texts only say it paid credits and XP, less than PvP.
+// Wave 3 is about 9 minutes; the cap keeps a long run near one PvP match.
+const (
+	havocPayWave = 3
+	havocPayCap  = 10
+)
+
+// forHavocWaves is r paying a Havoc run that reached this wave.
+func (r battleRewards) forHavocWaves(waves int32) battleRewards {
+	waves = min(max(waves, 1), havocPayCap)
+	for _, v := range []*int32{&r.winCredits, &r.lossCredits, &r.winXP, &r.lossXP} {
+		*v = *v * waves / havocPayWave
+	}
+	return r
+}
+
+// havocWavesReached is the wave a player's run reached; 0 when the host has not
+// reported the run (a player who left before the game was over). The host
+// reports the run at Game Over, seconds before the match result.
+func havocWavesReached(database *sql.DB, match, pid string) int32 {
+	if database == nil {
+		return 0
+	}
+	var waves int32
+	_ = database.QueryRow(`SELECT waves FROM havoc_runs WHERE match_id=? AND user_id=?`, match, pid).Scan(&waves)
+	return waves
+}
