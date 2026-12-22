@@ -19,7 +19,8 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// battleBotLoadoutHandler gives a Team Deathmatch bot a real player's fit
+// battleBotLoadoutHandler gives a bot a real player's fit in every
+// mode with two teams of ships (the mod's BotAiMode)
 // (operator 2026-12-14: "use the skins and loadouts of other players with their
 // officer briefings ... random from all players, not the same as the players in
 // the current match"; no name changes).

@@ -1311,6 +1311,7 @@ static void NetStatsTick(uint8_t *gm);
 #define OFF_GM_NPC_SPAWN_DEBUG 0x98D // bool read only by GetRandSpawnForNPC's class-count log (0x371B50)
 #define YGMT_TDM 3                   // EYGameModeType, host log "type 3" on Team Deathmatch
 #define YGMT_TURBO_TDM 21            // host log "type 21" on Turbo TDM
+#define YGMT_POD_TDM 4               // host log "type 4" on Ceres Awakens
 
 static void FlushPendingEomStats();
 
@@ -4612,6 +4613,24 @@ static const int kCounters[5][2] = {
     {2, 1}, // Tactical    <- Artillery, Corvette
     {0, 2}, // Destroyer   <- Dreadnought, Artillery
 };
+// The modes whose bots get players' fits, tactics and focus fire: Team
+// Deathmatch and Turbo TDM since 2026-12-14, every mode with two teams of ships
+// since 2026-12-22 (operator: "add the ai improvements we made for Team Death
+// match to the other game modes too"). Their controllers are children of the
+// standard ones (VH_TE_, VH_TER_, VH_ONS_ <- VH_STD_), so the same variables
+// apply, and they lacked fire rules for their own modules, which only come with
+// a player's fit: 780 "does not have ability activation rules" in 12 Onslaught
+// matches and 1022 in 12 on the proving ground, 0 in Team Deathmatch.
+// Not Havoc and the PvE episodes: their waves are designed enemies.
+static bool BotAiMode(int type) {
+  switch (type) {
+  case YGMT_TDM: case YGMT_TURBO_TDM: case YGMT_POD_TDM: case YGMT_TEAM_ELIMINATION:
+  case YGMT_TER: case YGMT_INVASION: case YGMT_BOOTCAMP:
+    return true;
+  }
+  return false;
+}
+
 static int g_humanClasses[3][5];  // per team: players per class (PlayersTick)
 static int8_t g_botClass[512];    // per bot list entry: class of its current or last ship, -1 none
 static void *g_botClassGm = nullptr;
@@ -4641,8 +4660,7 @@ static int ShipClassIndex(int eyShipClass) {
 // of them and at least half -- every living bot of the other team gets that
 // profile's factors on its blueprint's own values; otherwise (and when it
 // changes back) the blueprint's own values. Per live controller, every 3 s,
-// Team Deathmatch and Turbo TDM only; a field a bot type does not have is
-// skipped.
+// in the modes of BotAiMode; a field a bot type does not have is skipped.
 //
 // GUESS: the meaning of each variable is read from its name, and the factors
 // are a design choice. Whether bots then visibly fight differently is for a
@@ -4769,7 +4787,7 @@ static void BotTacticsTick(uint8_t *gm) {
     if (!gs || !IsReadable(gs + OFF_GS_GAME_MODE_TYPE, 1))
       return;
     int type = gs[OFF_GS_GAME_MODE_TYPE];
-    if (type != YGMT_TDM && type != YGMT_TURBO_TDM)
+    if (!BotAiMode(type))
       return;
     if (g_tacticGm != gm) {
       g_tacticGm = gm;
@@ -12935,8 +12953,10 @@ static uint32_t __fastcall HookGetRandSpawnForNpc(void *gameMode, int npc) {
 // it (see "Ability fire rules"). A slot is only replaced by an
 // asset of the same kind (a weapon class for a weapon slot, a mesh part whose
 // own m_shipType is the bot's class and whose m_meshType names the slot); a
-// missing or refused one keeps the game's value. Team Deathmatch and Turbo
-// TDM only.
+// missing or refused one keeps the game's value. In the modes of BotAiMode.
+//
+// Team Elimination: one fit per ship type for the whole match. Its bots are
+// spawned anew for every round, and there the winners keep their loadout.
 #define RVA_CAP_ABILITY_TO_TIER 0x2FF860 // 0x2FF860-0x2FF8D4: (out class, tier, ability class, flag) -> out
 #define RVA_BOT_FIT_FROM_DATASET 0x254B40 // 0x254B40-0x254C4D (+ cold chunks), only caller 0x2693A0
 #define NPC_DATA_ENTRY_SIZE 0xD8
@@ -13374,7 +13394,7 @@ static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, vo
     uint8_t *gs = scene ? GameStateForPRI(scene) : nullptr;
     int type = gs && IsReadable(gs + OFF_GS_GAME_MODE_TYPE, 1) ? gs[OFF_GS_GAME_MODE_TYPE] : -1;
     uint8_t *dataset = scene && IsReadable(scene + 0x3D0, 8) ? *(uint8_t **)(scene + 0x3D0) : nullptr;
-    if ((type == YGMT_TDM || type == YGMT_TURBO_TDM) && dataset && IsReadable(dataset + 0x28, 0x10)) {
+    if (BotAiMode(type) && dataset && IsReadable(dataset + 0x28, 0x10)) {
       uint8_t *data = *(uint8_t **)(dataset + 0x28);
       int count = *(int32_t *)(dataset + 0x30);
       if (data && count > 0 && count < 4096 && IsReadable(data, (size_t)count * NPC_DATA_ENTRY_SIZE))
@@ -13405,7 +13425,23 @@ static void __fastcall HookBotFitFromDataset(void *sceneArg, uint64_t shipId, vo
       _snprintf_s(path, sizeof path, _TRUNCATE, "/battle/botloadout?class=%d&tier=%d&precast=%d&match=%s", shipClass, tier,
                   (int)precast, match);
       const char *idName = NameText(*(FNameMin *)&shipId);
-      if (!HttpGetLoopback(path, body, sizeof body)) {
+      static struct {
+        uint64_t shipId;
+        char body[8192];
+      } s_teFits[64];
+      static int s_teFitCount = 0;
+      bool got = false;
+      if (type == YGMT_TEAM_ELIMINATION)
+        for (int i = 0; i < s_teFitCount && !got; ++i)
+          if (s_teFits[i].shipId == shipId) {
+            memcpy(body, s_teFits[i].body, sizeof body);
+            got = true;
+          }
+      if (!got && (got = HttpGetLoopback(path, body, sizeof body)) && type == YGMT_TEAM_ELIMINATION && s_teFitCount < 64) {
+        s_teFits[s_teFitCount].shipId = shipId;
+        memcpy(s_teFits[s_teFitCount++].body, body, sizeof body);
+      }
+      if (!got) {
         Logf("bot fit: %s (class %d, tier %d) -- no player loadout from mmogbrain; the bot's own fit", idName ? idName : "?",
              shipClass, tier);
         entry = nullptr;
@@ -13845,8 +13881,7 @@ static void StuckBotsTick(uint8_t *gm) {
 }
 
 // ---------------------------------------------------------------------------
-// Focus fire (phase 4 of the bot work, 2026-12-16; Team Deathmatch and Turbo
-// TDM).
+// Focus fire (phase 4 of the bot work, 2026-12-16; the modes of BotAiMode).
 //
 // The game steers a bot's guns with AYNPCAIController::SetFavorWeaponFireAtPawn
 // (exec "SetFavorWeaponFireAtPawn", body 0x29BD60(ctrl, pawn, reset): writes
@@ -13862,6 +13897,10 @@ static void StuckBotsTick(uint8_t *gm) {
 // further away, and every bot once the target is dead, healed or out of range,
 // get back what they had (cleared only if the favour is still ours, so a
 // blueprint's own choice is never overwritten twice). GUESS: 35% and 30,000.
+//
+// Ships only (EYShipClass 1-15): Onslaught's fighters, assault and command
+// ships neither shoot along nor become the target, and a bot with an enemy
+// command ship within the same range is left on it -- that is the objective.
 #define RVA_SET_FAVOR_WEAPON_TARGET 0x29BD60 // 0x29BD60-0x29BDAD (ctrl, pawn, char reset)
 #define OFF_CTRL_WEAPON_FAVOR 0xAE0
 #define OFF_PAWN_HEALTH_COMPONENT 0x9A8
@@ -13903,7 +13942,7 @@ static void FocusFireTick(uint8_t *gm) {
   __try {
     uint8_t *gs = IsReadable(gm + OFF_GM_GAMESTATE, 8) ? *(uint8_t **)(gm + OFF_GM_GAMESTATE) : nullptr;
     int type = gs && IsReadable(gs + OFF_GS_GAME_MODE_TYPE, 1) ? gs[OFF_GS_GAME_MODE_TYPE] : -1;
-    if (type != YGMT_TDM && type != YGMT_TURBO_TDM)
+    if (!BotAiMode(type))
       return;
     void *npcCls = *(void **)(g_base + OFF_CLASSPTR_NPC_AI_CONTROLLER);
     FUObjectArrayMin *arr = GObjects();
@@ -13930,8 +13969,8 @@ static void FocusFireTick(uint8_t *gm) {
       void *pawn, *ctrl; // ctrl only for bots
       int team;
       float pos[3], health;
-    } ships[96];
-    int n = 0;
+    } ships[96], command[8];
+    int n = 0, commands = 0;
     for (int i = 0; i < arr->NumElements && n < 96; ++i) {
       UObjectMin *o = arr->Objects[i].Object;
       if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) || !o->Class)
@@ -13943,6 +13982,11 @@ static void FocusFireTick(uint8_t *gm) {
       Ship &sh = ships[n];
       if (!pawn || !ActorLocation(pawn, sh.pos) || !PawnHealth(pawn, &sh.health) || !(sh.team = ShipTeam(pawn)))
         continue;
+      int shipClass = IsReadable((uint8_t *)pawn + OFF_PAWN_SHIP_CLASS, 1) ? ((uint8_t *)pawn)[OFF_PAWN_SHIP_CLASS] : 0;
+      if (shipClass == 0x1D && commands < 8) // YSC_AI_CREEP_LARGE, Onslaught's command ship
+        command[commands++] = sh;
+      if (ShipClassIndex(shipClass) < 0)
+        continue;
       sh.pawn = pawn;
       sh.ctrl = bot ? o : nullptr;
       ++n;
@@ -13952,6 +13996,12 @@ static void FocusFireTick(uint8_t *gm) {
       float dx = a.pos[0] - b.pos[0], dy = a.pos[1] - b.pos[1], dz = a.pos[2] - b.pos[2];
       return dx * dx + dy * dy + dz * dz < FOCUS_RANGE * FOCUS_RANGE;
     };
+    auto onCommandShip = [&](const Ship &b) {
+      for (int c = 0; c < commands; ++c)
+        if (command[c].team != b.team && inRange(b, command[c]))
+          return true;
+      return false;
+    };
     for (int team = 1; team <= 2; ++team) {
       int best = -1, bestCount = 0;
       for (int t = 0; t < n; ++t) {
@@ -13959,7 +14009,7 @@ static void FocusFireTick(uint8_t *gm) {
           continue;
         int count = 0;
         for (int b = 0; b < n; ++b)
-          if (ships[b].ctrl && ships[b].team == team && inRange(ships[b], ships[t]))
+          if (ships[b].ctrl && ships[b].team == team && inRange(ships[b], ships[t]) && !onCommandShip(ships[b]))
             ++count;
         if (count >= 2 && (count > bestCount || (count == bestCount && ships[t].health < ships[best].health)))
           best = t, bestCount = count;
@@ -13976,7 +14026,7 @@ static void FocusFireTick(uint8_t *gm) {
       for (int b = 0; b < n; ++b) {
         if (!ships[b].ctrl || ships[b].team != team)
           continue;
-        void *want = target && inRange(ships[b], ships[best]) ? target : nullptr;
+        void *want = target && inRange(ships[b], ships[best]) && !onCommandShip(ships[b]) ? target : nullptr;
         int slot = -1, free = -1;
         for (int k = 0; k < 256; ++k) {
           if (g_focusSet[k].ctrl == ships[b].ctrl)
@@ -14764,7 +14814,6 @@ static void *__fastcall HookGetTableAsJSON(void *table, void *out, uint8_t flags
 // from N ship(s) of team N".
 #define RVA_EXEC_ADD_FEAT 0x73EDF0
 #define OFF_FFRAME_OBJECT 0x18
-#define YGMT_POD_TDM 4
 #define CERES_BUFF_MS 30000 // the rows' D(30)
 static tExecThunk g_origExecAddFeat = nullptr;
 struct CeresBuff {
@@ -15064,7 +15113,7 @@ static DWORD WINAPI Startup(LPVOID) {
                           ? (void *)&HookAssignControllerRules
                           : (void *)&HookNpcApplyControlValues,
                       (void **)&g_origAssignControllerRules);
-  InstallSwitchedHook("bot fit (0x254B40: a random player's loadout and skin on each TDM bot)",
+  InstallSwitchedHook("bot fit (0x254B40: a random player's loadout and skin on each bot)",
                       RVA_BOT_FIT_FROM_DATASET, (void *)&HookBotFitFromDataset,
                       (void **)&g_origBotFitFromDataset);
   InstallSwitchedHook("game-mode timer (bc ai, teams, names, bot balance)",
