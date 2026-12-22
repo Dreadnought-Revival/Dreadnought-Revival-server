@@ -193,7 +193,6 @@ static uintptr_t g_base = 0;
 // AActor::GetNetMode (0x1726F50) tail-jumps here with the actor's net driver.
 // See HookGetNetMode.
 #define RVA_NETDRIVER_GET_NET_MODE 0x1A5CF60
-#define RVA_LOG_AI_COMBAT_SCENE_VERBOSITY 0x3E04AA0 // LogYAICombatSceneManager runtime verbosity byte
 #define NM_DEDICATED_SERVER 1
 #define NM_LISTEN_SERVER 2
 
@@ -1325,6 +1324,7 @@ static void BotTacticsTick(uint8_t *gm);
 static void PathStatsTick(uint8_t *gm);
 static void StuckBotsTick(uint8_t *gm);
 static void FocusFireTick(uint8_t *gm);
+static void CloakDiagTick(uint8_t *gm);
 
 static bool ClassChainContains(UObjectMin *obj, const char *needle);
 
@@ -1364,19 +1364,6 @@ static void __fastcall HookGameModeTimer(void *gameMode) {
           gm[OFF_GM_NPC_SPAWN_DEBUG] = 1;
           Logf("bots: spawn debug on (type %d): the game logs each bot's class choice", type);
 
-        }
-        // Every mode, not only TDM:
-        // LogYAICombatSceneManager to VeryVerbose (7): its per-bot quick
-        // comm answers -- "AYPawn %s can comply efficiency %.1f" / "can NOT
-        // comply" / "best AYPawn %s can comply" -- are logged at 7 only
-        // (SendTeamShortCommand 0x262B70 checks 6 < this byte). The byte is
-        // the category's runtime verbosity (FLogCategoryBase, read as
-        // DAT_143E04AA0 by every log site in YAICombatSceneManager.cpp, its
-        // FName at +8). Operator 2026-12-21: find why bots refuse quick
-        // comms; every mode with bots: Onslaught relays them too. Also brings its verbose spawn lines.
-        if (IsReadable((uint8_t *)(g_base + RVA_LOG_AI_COMBAT_SCENE_VERBOSITY), 1)) {
-          *(uint8_t *)(g_base + RVA_LOG_AI_COMBAT_SCENE_VERBOSITY) = 7;
-          Logf("bots: LogYAICombatSceneManager set to VeryVerbose (quick comm answers per bot)");
         }
       }
       // TE: fill once, then no respawns. The fill has happened once the AI
@@ -1434,6 +1421,7 @@ static void __fastcall HookGameModeTimer(void *gameMode) {
   PathStatsTick(gm);
   StuckBotsTick(gm);
   FocusFireTick(gm);
+  CloakDiagTick(gm);
   EscalationTick(gm);
   ClassTimeTick(gm);
   SpeedCheckTick(gm);
@@ -4264,9 +4252,14 @@ static void *__fastcall HookWeaponGroupLoadRow(void *group) {
 //     too), so after the first change every slot is -1.
 // So after each application the slots are looked up again, by class, the way
 // the data-asset path does it.
-#define RVA_NPC_APPLY_CONTROL_VALUES 0x29C5F0 // .pdata entry 0x29C5F0-0x29C648 (body in chunks)
-typedef void(__fastcall *tNpcApplyControlValues)(void *ctrl, void *valuesClass);
-static tNpcApplyControlValues g_origNpcApplyControlValues = nullptr;
+// The function: RVA_ASSIGN_CONTROLLER_RULES, .pdata entry 0x29C5F0-0x29C648 (body in chunks).
+// 0x29C5F0 has ONE hook, HookNpcApplyControlValues. It decides whether the
+// values are applied at all and then runs HookAssignControllerRules (fire rules
+// for players' modules), which calls the game's own function. From 2026-12-15
+// to 2026-12-22 each installed its own hook: MinHook refuses a second one on
+// the same address, so this one was off (no refusals, no slot look-up, no
+// tuning of late-loaded classes; "FAILED to hook RVA 0x29C5F0" in every log).
+static void __fastcall HookAssignControllerRules(void *ctrlArg, void *clsArg);
 
 // Onslaught assault / command ship classes, cached so the hot damage hook
 // below never looks a name up twice. kind 'H' command ship, 'M' assault ship,
@@ -4854,7 +4847,7 @@ static void __fastcall HookNpcApplyControlValues(void *ctrl, void *valuesClass) 
       }
     }
   }
-  g_origNpcApplyControlValues(ctrl, valuesClass);
+  HookAssignControllerRules(ctrl, valuesClass);
   if (!ctrl || !valuesClass)
     return;
   __try {
@@ -4942,7 +4935,10 @@ static void FlushOnsGunLog() {
 
 static void DamageCheckHit(void *victimPawn, float asked, float dealt, void *instigator);
 
+static void CloakedHit(void *pawn, float damage, void *instigator, void *causer);
 static float __fastcall HookPawnTakeDamage(void *pawn, float damage, void *evt, void *instigator, void *causer) {
+  if (pawn && damage > 0.0f)
+    CloakedHit(pawn, damage, instigator, causer); // before: damage can break the cloak
   float dealt = g_origPawnTakeDamage(pawn, damage, evt, instigator, causer);
   if (pawn)
     DamageCheckHit(pawn, damage, dealt, instigator); // fair-play damage counters
@@ -13211,6 +13207,30 @@ static void *__fastcall HookSendTeamShortCommand(void *mgr, void *out, void *com
   if (c < 8 && kComplyCount[c] > want)
     want = kComplyCount[c];
   void *r = g_origSendTeamShortCommand(mgr, out, commander, cmd, target, team, priority, want, duration);
+  // Nobody took it: ask again as a command the bots do follow (operator
+  // 2026-12-21). Measured on 316 quick comms (12-21 07:47..19:48): bots took
+  // PointAtTarget 0 of 79 times and NeedBackup 7 of 26, but AttackTarget 86%
+  // and FollowMe 98% -- so a ping on an enemy becomes AttackTarget on it, a
+  // call for backup becomes FollowMe. Only when the game's own answer was
+  // nobody, so a bot that would follow the original still does. Into a fresh
+  // result array, moved into the caller's when that one is empty (the caller,
+  // 0x592990, only frees it). GUESS: that these are what players mean.
+  __try {
+    int got = out && IsReadable((uint8_t *)out + 8, 4) ? *(int32_t *)((uint8_t *)out + 8) : -1;
+    int alt = -1, altWant = 0;
+    if (got == 0 && c == 0 && target && ShipTeam(target) && ShipTeam(target) != (team & 0xff))
+      alt = 1, altWant = kComplyCount[1]; // PointAtTarget on an enemy -> AttackTarget
+    else if (got == 0 && c == 2)
+      alt = 3, altWant = kComplyCount[3]; // NeedBackup -> FollowMe
+    if (alt >= 0 && *(void **)out == nullptr) {
+      uint8_t tmp[16] = {};
+      g_origSendTeamShortCommand(mgr, tmp, commander, alt, target, team, priority, altWant, duration);
+      memcpy(out, tmp, sizeof tmp);
+      Logf("quick comm: team %d %s found no bot -> sent as %s: %d bot(s)", team & 0xff, kShortCommandName[c],
+           kShortCommandName[alt], *(int32_t *)(tmp + 8));
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
   __try {
     int n = out && IsReadable((uint8_t *)out + 8, 4) ? *(int32_t *)((uint8_t *)out + 8) : -1;
     void **ctrls = n > 0 ? *(void ***)out : nullptr;
@@ -13227,6 +13247,204 @@ static void *__fastcall HookSendTeamShortCommand(void *mgr, void *out, void *com
   } __except (EXCEPTION_EXECUTE_HANDLER) {
   }
   return r;
+}
+
+// ---------------------------------------------------------------------------
+// Cloak diagnostic (2026-12-21, operator: "the bots are not respecting the
+// cloak skill and will still perfectly track and hit you; missiles and
+// rockets are still tracking if you are cloaked").
+//
+// A ship's cloak is a UYCloakingComponent (SDK): owner pawn TWeakObjectPtr
+// +0x100, state +0x108 (GetCloakingState's exec thunk 0x74EE00 reads exactly
+// that byte; EYShipCloakingState 0 DECLOAKED, 1 CLOAKING, 2 CLOAKED,
+// 3 DECLOAKING). The bots' perception has a whole cloak model
+// (AYPawnAIController m_perceptCloakChance*, m_forgetCloak*; NPC controller
+// m_shootCloakOffset; GetPerceptedEnemies(..., includeCloaked)), all reading
+// that state on the server. This only logs each change of it on the battle
+// server, per ship, to tell "the server never sees the cloak" from "it does
+// and the bots ignore it". Measurement only.
+static const char *const kCloakState[5] = {"visible", "cloaking", "CLOAKED", "decloaking", "?"};
+static struct {
+  void *comp;
+  uint8_t state;
+  void *pawn;           // the component's owner, for CloakedHit
+  DWORD cloakedSince;   // GetTickCount when the state became CLOAKED, 0 otherwise
+} g_cloakSeen[128];
+
+// A hit on a player ship whose cloak is CLOAKED at that moment (read live from
+// its component): who hit it and with what. Called from HookPawnTakeDamage
+// BEFORE the damage is applied (damage can break a cloak). Measurement only;
+// the first 60 per match are logged, the rest counted.
+static int g_cloakedHits = 0;
+static void CloakedHit(void *pawn, float damage, void *instigator, void *causer) {
+  __try {
+    for (auto &c : g_cloakSeen) {
+      if (!c.comp || c.pawn != pawn || !IsReadable((uint8_t *)c.comp + 0x108, 1))
+        continue;
+      if (((uint8_t *)c.comp)[0x108] != 2 || !IsHumanShip((uint8_t *)pawn))
+        return;
+      DWORD cloakedMs = c.cloakedSince ? GetTickCount() - c.cloakedSince : 0;
+      void *shooter = instigator && IsReadable((uint8_t *)instigator + OFF_CONTROLLER_PAWN, 8)
+                          ? *(void **)((uint8_t *)instigator + OFF_CONTROLLER_PAWN) : nullptr;
+      if (++g_cloakedHits <= 60 || g_cloakedHits % 50 == 0)
+        Logf("cloak: %s hit WHILE CLOAKED (%.1f s into it, +-1 s) by %s (%s) with %s for %.0f (hit %d this match)",
+             ClassNameOf(pawn), cloakedMs / 1000.0, shooter ? ClassNameOf(shooter) : "?",
+             shooter && IsHumanShip((uint8_t *)shooter) ? "player" : "bot", causer ? ClassNameOf(causer) : "?", damage,
+             g_cloakedHits);
+      return;
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
+static void *g_cloakGm = nullptr;
+
+// Cloak breaks missile locks (2026-12-21, operator: "missiles and rockets are
+// still tracking if you are cloaked"). Measured: 16 of 23 hits on CLOAKED
+// players were bot missiles (WP_YProjectileMissile). A homing missile
+// (AYProjectileMissile, SDK) keeps its target in m_target (+0x7A8,
+// TWeakObjectPtr<AYPawn>) and steers to it; no code found that drops it for a
+// cloaked target. So every second each missile whose target is a ship whose
+// cloak is CLOAKED loses it (weak pointer cleared to INDEX_NONE / 0): it flies
+// on toward m_targetLocation (+0x7B8), the last place it aimed at. GUESS: that
+// the original server did this; the cloak's purpose says so.
+#define OFF_MISSILE_TARGET 0x7A8
+static void CloakBreaksMissileLocks(FUObjectArrayMin *arr) {
+  static void *s_missileCls = nullptr;
+  static int s_broken = 0;
+  bool anyCloaked = false;
+  for (auto &c : g_cloakSeen)
+    if (c.comp && c.pawn && IsReadable((uint8_t *)c.comp + 0x108, 1) && ((uint8_t *)c.comp)[0x108] == 2)
+      anyCloaked = true;
+  if (!anyCloaked)
+    return;
+  if (!s_missileCls) {
+    UObjectMin *uclass = ResolveUClassClass();
+    for (int i = 0; i < arr->NumElements && uclass && !s_missileCls; ++i) {
+      UObjectMin *o = arr->Objects[i].Object;
+      if (o && o->Class == uclass) {
+        const char *nm = NameText(o->Name);
+        if (nm && !strcmp(nm, "YProjectileMissile"))
+          s_missileCls = o;
+      }
+    }
+    if (!s_missileCls)
+      return;
+  }
+  for (int i = 0; i < arr->NumElements; ++i) {
+    UObjectMin *o = arr->Objects[i].Object;
+    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) || !o->Class ||
+        !ClassIsAncestor(o->Class, s_missileCls) || !IsReadable((uint8_t *)o + OFF_MISSILE_TARGET, 8))
+      continue;
+    int32_t *weak = (int32_t *)((uint8_t *)o + OFF_MISSILE_TARGET);
+    UObjectMin *target = WeakObject(weak);
+    if (!target)
+      continue;
+    for (auto &c : g_cloakSeen) {
+      if (c.pawn != target || !c.comp || !IsReadable((uint8_t *)c.comp + 0x108, 1) || ((uint8_t *)c.comp)[0x108] != 2)
+        continue;
+      weak[0] = -1, weak[1] = 0;
+      if (++s_broken <= 30 || s_broken % 50 == 0)
+        Logf("cloak: %s lost its lock on cloaked %s (%d this match)", ClassNameOf(o), ClassNameOf(target), s_broken);
+      break;
+    }
+  }
+}
+
+// The bots' cloak perception (AYPawnAIController +0x4C8..+0x4F8, SDK), read
+// once per match from a live bot controller: whether they are built to see
+// cloaked ships. Only the Onslaught command ships set them in their
+// blueprints (all 0); every other bot has the native defaults.
+static void CloakPerceptionValuesOnce(FUObjectArrayMin *arr) {
+  static void *s_gmSeen = nullptr;
+  if (s_gmSeen == g_cloakGm)
+    return;
+  void *npcCls = *(void **)(g_base + OFF_CLASSPTR_NPC_AI_CONTROLLER);
+  for (int i = 0; i < arr->NumElements && npcCls; ++i) {
+    UObjectMin *o = arr->Objects[i].Object;
+    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || !o->Class || !ClassIsAncestor(o->Class, npcCls) ||
+        !IsReadable((uint8_t *)o + 0x4FC, 4))
+      continue;
+    float *f = (float *)((uint8_t *)o + 0x4C8);
+    Logf("cloak: bot perception (%s): percept base %.2f bonusMaxDist %.0f dist %.2f fire %.2f noFire %.2f front30 %.2f "
+         "behaviorTgt %.2f weaponTgt %.2f | forget base %.2f startDist %.0f dist %.2f behaviorTgt %.2f weaponTgt %.2f",
+         ClassNameOf(o), f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12]);
+    s_gmSeen = g_cloakGm;
+    return;
+  }
+}
+
+static void CloakDiagTick(uint8_t *gm) {
+  static DWORD s_last = 0;
+  static void *s_gm = nullptr, *s_cls = nullptr;
+  DWORD now = GetTickCount();
+  if (s_last && now - s_last < 1000)
+    return;
+  s_last = now;
+  if (s_gm != gm) {
+    s_gm = gm;
+    g_cloakGm = gm;
+    memset(g_cloakSeen, 0, sizeof g_cloakSeen);
+    g_cloakedHits = 0;
+  }
+  __try {
+    FUObjectArrayMin *arr = GObjects();
+    if (!arr || !arr->Objects)
+      return;
+    if (!s_cls) {
+      UObjectMin *uclass = ResolveUClassClass();
+      for (int i = 0; i < arr->NumElements && uclass && !s_cls; ++i) {
+        UObjectMin *o = arr->Objects[i].Object;
+        if (o && o->Class == uclass) {
+          const char *nm = NameText(o->Name);
+          if (nm && !strcmp(nm, "YCloakingComponent"))
+            s_cls = o;
+        }
+      }
+      if (!s_cls)
+        return;
+    }
+    for (int i = 0; i < arr->NumElements; ++i) {
+      UObjectMin *o = arr->Objects[i].Object;
+      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) || !o->Class ||
+          !ClassIsAncestor(o->Class, s_cls) || !IsReadable((uint8_t *)o + 0x108, 1))
+        continue;
+      uint8_t st = ((uint8_t *)o)[0x108];
+      int slot = -1, free = -1;
+      for (int k = 0; k < 128; ++k) {
+        if (g_cloakSeen[k].comp == o) {
+          slot = k;
+          break;
+        }
+        if (free < 0 && !g_cloakSeen[k].comp)
+          free = k;
+      }
+      if (slot < 0) {
+        if (free < 0)
+          continue;
+        slot = free;
+        g_cloakSeen[slot].comp = o;
+        g_cloakSeen[slot].state = st;
+        g_cloakSeen[slot].pawn = WeakObject((int32_t *)((uint8_t *)o + 0x100));
+        if (st == 0)
+          continue; // the usual start: visible
+      } else if (g_cloakSeen[slot].state == st) {
+        continue;
+      }
+      UObjectMin *pawn = WeakObject((int32_t *)((uint8_t *)o + 0x100));
+      g_cloakSeen[slot].pawn = pawn;
+      g_cloakSeen[slot].cloakedSince = st == 2 ? now : 0;
+      Logf("cloak: %s (%s, team %d) %s -> %s", pawn ? ClassNameOf(pawn) : "?",
+           pawn ? (IsHumanShip((uint8_t *)pawn) ? "player" : "bot") : "?", pawn ? ShipTeam(pawn) : 0,
+           kCloakState[g_cloakSeen[slot].state < 4 ? g_cloakSeen[slot].state : 4], kCloakState[st < 4 ? st : 4]);
+      g_cloakSeen[slot].state = st;
+    }
+    CloakBreaksMissileLocks(arr);
+    CloakPerceptionValuesOnce(arr);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("cloak: EXCEPTION 0x%08X; diagnostic paused", GetExceptionCode());
+    s_last = now + 60000;
+  }
 }
 
 static void InstallSwitchedHook(const char *what, uintptr_t rva, void *detour,
@@ -13994,8 +14212,13 @@ static DWORD WINAPI Startup(LPVOID) {
                       (void **)&g_origSendTeamShortCommand);
   InstallSwitchedHook("ability rules at possess (0x295840: fire rules for the fitted modules)", RVA_NPC_POSSESS_RULES,
                       (void *)&HookNpcPossessRules, (void **)&g_origNpcPossessRules);
-  InstallSwitchedHook("ability rules (0x29C5F0: borrowed fire rules for players' modules on bots)",
-                      RVA_ASSIGN_CONTROLLER_RULES, (void *)&HookAssignControllerRules,
+  // One hook for both (see HookNpcApplyControlValues).
+  InstallSwitchedHook("bot controller values (0x29C5F0: own ship type only; onslaught ability slots; bot tuning; "
+                      "borrowed fire rules for players' modules)",
+                      RVA_ASSIGN_CONTROLLER_RULES,
+                      SwitchOn("DN_HOST_NO_ONS_ABILITY_SLOTS", "dn_host_no_ons_ability_slots.txt")
+                          ? (void *)&HookAssignControllerRules
+                          : (void *)&HookNpcApplyControlValues,
                       (void **)&g_origAssignControllerRules);
   InstallSwitchedHook("bot fit (0x254B40: a random player's loadout and skin on each TDM bot)",
                       RVA_BOT_FIT_FROM_DATASET, (void *)&HookBotFitFromDataset,
@@ -14053,9 +14276,6 @@ static DWORD WINAPI Startup(LPVOID) {
                       (void *)&HookGetTableAsJSON, (void **)&g_origGetTableAsJSON);
   InstallSwitchedHook("flagship when no ship is picked (spawn loadout lookup)", RVA_SPAWN_LOADOUT_LOOKUP,
                       (void *)&HookSpawnLoadoutLookup, (void **)&g_origSpawnLoadoutLookup);
-  if (!SwitchOn("DN_HOST_NO_ONS_ABILITY_SLOTS", "dn_host_no_ons_ability_slots.txt"))
-    InstallSwitchedHook("bot controller values (own ship type only; onslaught ability slots; bot tuning)", RVA_NPC_APPLY_CONTROL_VALUES,
-                        (void *)&HookNpcApplyControlValues, (void **)&g_origNpcApplyControlValues);
   // Always hooked since 2026-11-05: the fair-play damage check rides on it;
   // the switch now only silences the command ship gun log.
   g_onsGunLog = !SwitchOn("DN_HOST_NO_ONS_GUN_LOG", "dn_host_no_ons_gun_log.txt");
