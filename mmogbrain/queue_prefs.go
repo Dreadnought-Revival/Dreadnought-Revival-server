@@ -96,9 +96,7 @@ func mmogChatQueueCommand(playerPID, body string) bool {
 
 // serverReplyTo posts one Server line to one player, in Global.
 func serverReplyTo(peer *socialPeer, text string) {
-	_ = peer.sendServerProfile(false)
-	_ = peer.send(chatMessageNotice("chat.channel.message", defaultChatChannels[0], serverChatEntry(),
-		chatTimeStamp(peer.playerID, time.Now())+text))
+	_ = serverLineTo(peer, chatTimeStamp(peer.playerID, time.Now())+text)
 }
 
 // runQueueCommand runs one queue command for pid and answers with reply; false

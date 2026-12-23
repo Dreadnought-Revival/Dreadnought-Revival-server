@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,9 @@ import (
 // line's sender from its user.profile cache (GetUsername) or asks user.whois;
 // both are answered for this GUID with the name "Server" (serverChatProfile,
 // and handleUserMethod's whois).
+//
+// A player in the hangar gets the line in white over the game connection
+// (buildMmogServerChatPush); a player in a battle gets it as a Global line.
 //
 // DN_SERVER_CHAT=0 turns it off. DN_SERVER_CHAT_QUEUE_DELAY (default 8s)
 // holds a "queue started" line back so a queue filled at once is not posted. DN_SERVER_CHAT_ONLINE_EVERY (default 10m)
@@ -126,6 +130,91 @@ func (p *socialPeer) sendServerProfile(force bool) error {
 	return nil
 }
 
+// serverChatShown is the "duration" (seconds) of a white Server line. The hangar
+// chat ignores it. The battle HUD would keep a line of this type as an
+// announcement until it runs out, so it must never be 0 (= for ever).
+// GUESS: 10 s, the time the battle HUD shows its chat box for any line.
+const serverChatShown = 10
+
+// buildMmogServerChatPush is a Server line for the hangar chat in WHITE, so it
+// stands apart from what players write in Global (yellow); operator 2026-12-22.
+//
+// The client picks a line's colour from its EChatType alone. A
+// chat.channel.message gets the type of its room (Global = 7, yellow #ffcc00),
+// but the game's own YA_Chat message (handler 0x142A21CF0) carries the type per
+// line, in a "messages" array at the document ROOT. Type 5, "Universal", is
+// white #ffffff (UI_Chat_MessageList, GetFontColorForChatType) and passes the
+// filter of every chat tab (0x140AAEBB0). "sender" is shown as it is sent, so
+// the line keeps the name Server and needs no profile push. type, subtype and
+// duration must be numeric strings (the reader does not know int32).
+func buildMmogServerChatPush(text string) []byte {
+	var b []byte
+	var stack []int
+	b = protocol.AppendStringField(b, "RT", "YA_Chat")
+	b, stack = protocol.AppendArrayStart(b, stack, "messages")
+	b, stack = protocol.AppendUnnamedObjectStart(b, stack)
+	b = protocol.AppendStringField(b, "sender", serverChatName)
+	b = protocol.AppendStringField(b, "recpt", "")
+	b = protocol.AppendStringField(b, "type", "5")
+	b = protocol.AppendStringField(b, "subtype", "0")
+	b = protocol.AppendStringField(b, "text", text)
+	b = protocol.AppendStringField(b, "duration", strconv.Itoa(serverChatShown))
+	b, stack = protocol.AppendObjectEnd(b, stack)
+	b, _ = protocol.AppendObjectEnd(b, stack)
+	return b
+}
+
+// playersInBattle are the players with a place in a running match.
+func playersInBattle() map[string]bool {
+	in := map[string]bool{}
+	database := currentMmogPlayerStateDB()
+	if database == nil {
+		return in
+	}
+	rows, err := database.Query(`SELECT DISTINCT s.user_id FROM match_slots s JOIN matches m ON m.id=s.match_id WHERE m.status='active'`)
+	if err != nil {
+		logrus.WithError(err).Warn("server chat: could not read who is in a battle")
+		return in
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pid string
+		if rows.Scan(&pid) == nil {
+			in[squadPID(pid)] = true
+		}
+	}
+	return in
+}
+
+// postServerLine sends one Server line to one player: white over the game
+// connection for a player in the hangar; as an ordinary Global line (yellow)
+// for a player in a battle, whose HUD makes a type 5 line an announcement that
+// returns to the bottom of the chat every 5 s (UI_Library_Chat,
+// YChatController), and for one without a game connection.
+func postServerLine(peer *socialPeer, text string, inBattle bool) error {
+	if pid := squadPID(peer.playerID); pid != "" && !inBattle && squadHubInstance.isOnline(pid) {
+		squadHubInstance.push(pid, buildMmogServerChatPush(text))
+		return nil
+	}
+	if err := peer.sendServerProfile(false); err != nil {
+		return err
+	}
+	return peer.send(chatMessageNotice("chat.channel.message", defaultChatChannels[0], serverChatEntry(), text))
+}
+
+// postServerLineToAll posts one Server line to everyone in the Global channel
+// and returns how many it went to. line writes each player's copy.
+func (h *socialHub) postServerLineToAll(text string, line func(pid string) string) int {
+	battle := playersInBattle()
+	sent := 0
+	for _, peer := range h.peersIn(defaultChatChannels[0]) {
+		_ = postServerLine(peer, line(peer.playerID), battle[squadPID(peer.playerID)])
+		sent++
+	}
+	logrus.WithField("recipients", sent).Info("server chat: " + text)
+	return sent
+}
+
 // announce posts one automatic Server line (online count, open queues) to
 // everyone in the Global channel, unless DN_SERVER_CHAT=0. Each player's copy
 // starts with the time in their own clock (chatTimeStamp, player_clock.go;
@@ -134,40 +223,21 @@ func (h *socialHub) announce(text string) {
 	if !serverChatEnabled() {
 		return
 	}
-	channel := defaultChatChannels[0]
 	now := time.Now()
-	sent := 0
-	for _, peer := range h.peersIn(channel) {
-		_ = peer.sendServerProfile(false)
-		_ = peer.send(chatMessageNotice("chat.channel.message", channel, serverChatEntry(), chatTimeStamp(peer.playerID, now)+text))
-		sent++
-	}
-	logrus.WithField("recipients", sent).Info("server chat: " + text)
+	h.postServerLineToAll(text, func(pid string) string { return chatTimeStamp(pid, now) + text })
 }
 
 // serverLine posts one Server line to everyone in the Global channel and
 // returns how many it went to. The admin dashboard's messages use it
 // directly: DN_SERVER_CHAT turns off only the automatic lines.
 func (h *socialHub) serverLine(text string) int {
-	channel := defaultChatChannels[0]
-	msg := chatMessageNotice("chat.channel.message", channel, serverChatEntry(), text)
-	sent := 0
-	for _, peer := range h.peersIn(channel) {
-		_ = peer.sendServerProfile(false)
-		_ = peer.send(msg)
-		sent++
-	}
-	logrus.WithField("recipients", sent).Info("server chat: " + text)
-	return sent
+	return h.postServerLineToAll(text, func(string) string { return text })
 }
 
 // serverLineTo posts one Server line to one player only (the message of
 // the day).
 func serverLineTo(peer *socialPeer, text string) error {
-	if err := peer.sendServerProfile(false); err != nil {
-		return err
-	}
-	return peer.send(chatMessageNotice("chat.channel.message", defaultChatChannels[0], serverChatEntry(), text))
+	return postServerLine(peer, text, playersInBattle()[squadPID(peer.playerID)])
 }
 
 // --- online count ----------------------------------------------------------------

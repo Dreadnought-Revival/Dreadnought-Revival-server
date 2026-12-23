@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"encoding/json"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/Dreadnought-Revival/Dreadnought-Revival-server/mmogbrain/protocol"
 )
 
 // stampedRE is an automatic Server line: the player's time, then the text.
@@ -240,5 +243,89 @@ func TestQueueStartedAnnouncement(t *testing.T) {
 	}
 	if got := serverChatQueueLine("TE", 3, 3, false); got != "A squad of 3 is searching for a Legendary Team Elimination match. Queue with your Legendary fleet now to play together!" {
 		t.Errorf("squad line %q", got)
+	}
+}
+
+// A player in the hangar gets Server lines in white: a YA_Chat push over the
+// game connection with type 5, and nothing on the chat connection. A player in
+// a running match keeps the ordinary Global line (type 5 is an announcement
+// that keeps coming back in the battle HUD), as does one without a game
+// connection.
+func TestServerLinesAreWhiteInTheHangarOnly(t *testing.T) {
+	const hangar, battle, noGame = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210", "00112233445566778899aabbccddeeff"
+	database := useTempMmogPlayerStateDB(t)
+	useCleanPlayerClocks(t)
+	savedSquads := squadHubInstance
+	squadHubInstance = newSquadHub()
+	t.Cleanup(func() { squadHubInstance = savedSquads })
+	squadHubInstance.connected(hangar)
+	squadHubInstance.connected(battle)
+	for _, q := range []string{
+		`INSERT INTO matches(id,game_mode,map,status) VALUES('m1','TDM','x','active'),('m0','TDM','x','ended')`,
+		`INSERT INTO match_slots(match_id,user_id) VALUES('m1','` + battle + `'),('m0','` + hangar + `')`,
+	} {
+		if _, err := database.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	hub := socialTestHub(t)
+	hangarPeer, hangarRead := socialTestPeer(t, hub, hangar)
+	_, battleRead := socialTestPeer(t, hub, battle)
+	_, noGameRead := socialTestPeer(t, hub, noGame)
+	hangarChat, battleChat, noGameChat := pushLines(hangarRead), pushLines(battleRead), pushLines(noGameRead)
+
+	if n := hub.serverLine("hello there"); n != 3 {
+		t.Errorf("sent to %d players, want 3", n)
+	}
+	hub.announce("3 players online")
+	if err := serverLineTo(hangarPeer, "message of the day"); err != nil {
+		t.Fatal(err)
+	}
+	serverReplyTo(hangarPeer, "a reply")
+
+	if got := serverLineText(t, battleChat); got != "hello there" {
+		t.Errorf("player in a battle got %q", got)
+	}
+	if got := serverLineText(t, noGameChat); got != "hello there" {
+		t.Errorf("player without a game connection got %q", got)
+	}
+	// Room notices (another player joined) may come; a chat line may not.
+	for quiet := false; !quiet; {
+		select {
+		case msg := <-hangarChat:
+			if msg["type"] == "chat.channel.message" || msg["type"] == "user.profile" {
+				t.Errorf("the hangar player got %v on the chat connection too", msg)
+			} else {
+				t.Logf("other push: %v", msg["type"])
+			}
+		case <-time.After(100 * time.Millisecond):
+			quiet = true
+		}
+	}
+	if got := squadHubInstance.drainPushes(battle); len(got) != 0 {
+		t.Errorf("player in a battle got %d game pushes", len(got))
+	}
+	pushes := squadHubInstance.drainPushes(hangar)
+	want := []string{"hello there", "3 players online", "message of the day", "a reply"}
+	if len(pushes) != len(want) {
+		t.Fatalf("%d pushes, want %d", len(pushes), len(want))
+	}
+	for i, p := range pushes {
+		field := func(name string) string { return protocol.FirstStringField(p, name) }
+		if field("RT") != "YA_Chat" || field("sender") != serverChatName || field("type") != "5" ||
+			field("subtype") != "0" || field("duration") == "0" || field("duration") == "" {
+			t.Errorf("push %d: RT %q sender %q type %q subtype %q duration %q", i, field("RT"), field("sender"), field("type"), field("subtype"), field("duration"))
+		}
+		if got := unstamped2(field("text")); got != want[i] {
+			t.Errorf("push %d text %q, want %q", i, got, want[i])
+		}
+	}
+
+	// The array sits at the document root, where the client reads it.
+	exact := protocol.AppendStringField(nil, "RT", "YA_Chat")
+	exact, _ = protocol.AppendArrayStart(exact, nil, "messages")
+	if !strings.HasPrefix(string(buildMmogServerChatPush("x")[:len(exact)-4]), string(exact[:len(exact)-4])) {
+		t.Error("messages is not directly after RT at the root")
 	}
 }
