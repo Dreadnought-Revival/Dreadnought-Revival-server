@@ -9133,6 +9133,7 @@ struct FeatsByPawn {
   int permApplied;
 };
 static FeatsByPawn g_featsByPawn[256];
+static bool ShipInPlay(void *pawn);
 static void RecordFeatsComp(void *pawn, void *comp) {
   int freeAt = -1;
   for (int i = 0; i < 256; ++i) {
@@ -9144,9 +9145,27 @@ static void RecordFeatsComp(void *pawn, void *comp) {
     if (freeAt < 0 && !IsReadable(g_featsByPawn[i].comp, OFF_COMPONENT_OWNER + 8))
       freeAt = i;
   }
+  // Full after 256 ships, which a long Havoc run passes (waves 13+ field 26-49
+  // ships each): a destroyed ship's memory mostly stays readable, so no slot looked
+  // free and the round-robin took living ships' slots too -- a player would keep
+  // a wave modifier past its wave and get no newly bought boost. Take a gone
+  // ship's slot instead; from the cursor, so a ship recorded just now and not
+  // yet on the ship list is the last to be considered.
   static int s_next = 0;
-  if (freeAt < 0)
-    freeAt = s_next++ % 256;
+  if (freeAt < 0) {
+    for (int k = 0; k < 256 && freeAt < 0; ++k)
+      if (!ShipInPlay(g_featsByPawn[(s_next + k) % 256].pawn))
+        freeAt = (s_next + k) % 256;
+    static bool s_logged = false;
+    if (!s_logged) {
+      s_logged = true;
+      Logf("feats: table of 256 ships full -- %s", freeAt >= 0 ? "reusing the slots of destroyed ships"
+                                                               : "256 ships in play, overwriting one");
+    }
+    if (freeAt < 0)
+      freeAt = s_next;
+    s_next = (freeAt + 1) % 256;
+  }
   g_featsByPawn[freeAt] = {pawn, comp, -1, {-1, -1}, 0};
 }
 static void *FeatsCompOf(void *pawn) {
@@ -12612,6 +12631,19 @@ static void HavocLogRules(uint8_t *gm, uint8_t *gs) {
   }
 }
 
+// Smoke only: the waves the run plays, DN_HOST_HAVOC_SMOKE_WAVES="first-last"
+// (e.g. 7-16 for the boss waves and the long ones); 4-4 without it. The run
+// ends after that many cleared waves, so "21-23" also covers the loop back to
+// wave 13.
+static void HavocSmokeWaves(int *first, int *count) {
+  int a = 4, b = 4;
+  char buf[24];
+  DWORD n = GetEnvironmentVariableA("DN_HOST_HAVOC_SMOKE_WAVES", buf, sizeof buf);
+  if (!(n > 0 && n < sizeof buf && sscanf_s(buf, "%d-%d", &a, &b) == 2 && a >= 1 && a <= 22 && b >= a && b <= 60))
+    a = b = 4;
+  *first = a, *count = b - a + 1;
+}
+
 // Smoke only: one living listed enemy is destroyed (no killer, no score).
 static void HavocSmokeKill() {
   uint8_t *scene = (uint8_t *)((tGetSceneManager)(g_base + RVA_COMBAT_SCENE_MANAGER))();
@@ -12633,10 +12665,11 @@ static void HavocSmokeKill() {
 static void HavocDirectorTick(uint8_t *gm) {
   static void *s_for = nullptr;
   static int s_on = 0, s_phase = -1, s_wave = 0, s_secs = 0, s_waitStart = 0, s_peakAlive = 0;
+  static int s_smokeCleared = 0; // waves cleared, for the smoke run's end
   if (s_for != gm) {
     s_for = gm;
     s_on = ClassChainContains((UObjectMin *)gm, "YGameMode_Havoc");
-    s_phase = -1, s_wave = 0, s_secs = 0, s_waitStart = 0, s_peakAlive = 0;
+    s_phase = -1, s_wave = 0, s_secs = 0, s_waitStart = 0, s_peakAlive = 0, s_smokeCleared = 0;
     if (s_on)
       Logf("havoc: director on for %p (start delay %d s, complete %.0f s, upgrade %d s)", gm,
            *(int32_t *)(gm + OFF_HVC_GM_WAVE_START_DELAY), *(float *)(gm + OFF_HVC_GM_WAVE_COMPLETE_DUR),
@@ -12720,9 +12753,12 @@ static void HavocDirectorTick(uint8_t *gm) {
     s_smokeEnd = SwitchOn("DN_HOST_HAVOC_SMOKE", "dn_host_havoc_smoke.txt") ? 1 : 0;
   if (s_smokeEnd && s_phase == 2 && s_secs % 2 == 0 && s_secs >= 10)
     HavocSmokeKill();
-  if (s_smokeEnd && s_wave >= 4 && s_phase == 0 && s_secs >= 5) {
+  int smokeFirst = 4, smokeCount = 1;
+  if (s_smokeEnd)
+    HavocSmokeWaves(&smokeFirst, &smokeCount);
+  if (s_smokeEnd && s_phase == 0 && s_secs >= 5 && s_smokeCleared >= smokeCount) {
     HavocVerifyShipClasses();
-    gameOver("smoke test switch after wave 4");
+    gameOver("smoke test switch: its last wave is cleared");
     return;
   }
   if (s_phase >= 0 && g_hvcBpEnd) {
@@ -12756,7 +12792,7 @@ static void HavocDirectorTick(uint8_t *gm) {
     // m_automaticallyStartFirstWave = false, so the original server may have
     // waited for something else (a ready-up?) before counting.
     // Test switch for a headless host with no player (dn_host_havoc_smoke.txt):
-    // start without m_isMatchStarted at wave 4, destroy an enemy every 2 s
+    // start without m_isMatchStarted at wave 4 (or DN_HOST_HAVOC_SMOKE_WAVES), destroy an enemy every 2 s
     // and force game over after the wave --
     // exercises modifiers, enemy boosts, the multicast and EndMatch. Use with
     // dn_host_havoc_fast_waves.txt.
@@ -12852,8 +12888,11 @@ static void HavocDirectorTick(uint8_t *gm) {
       HavocSendTimeToNextWave(gs, s_firstDelay - s_waitStart);
       return;
     }
-    // The smoke run starts at wave 4, the first one with reinforcements.
-    s_wave = s_smoke ? 4 : 1;
+    // The smoke run starts at wave 4, the first one with reinforcements,
+    // unless DN_HOST_HAVOC_SMOKE_WAVES says otherwise.
+    int first = 4, count = 1;
+    HavocSmokeWaves(&first, &count);
+    s_wave = s_smoke ? first : 1;
     HavocStartWaveModifiers(gs, s_wave);
     go(1, 1);
     return;
@@ -12902,6 +12941,7 @@ static void HavocDirectorTick(uint8_t *gm) {
       *(int32_t *)(gs + OFF_HVC_GS_WAVE_DURATION) = s_secs;
       HavocEndWaveModifiers();
       HavocReleaseEliminated();
+      ++s_smokeCleared;
       go(3, 3);
     }
     break;
