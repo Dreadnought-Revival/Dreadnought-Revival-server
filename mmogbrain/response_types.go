@@ -289,31 +289,13 @@ func shipMeshPartWrongClass(field string, class int32) bool {
 	return fits != nil && !slices.Contains(fits, class)
 }
 
-// shipMeshSlot is the hull slot a part fills, from its asset name: the four
-// mesh slots are bridge (some hulls call it Quarterdeck, one asset spells it
-// "Quaterdeck"), forecastle (figureheads replace it: VAN_FH_*, *_FH_*), hull
-// and stern. "" when the name says none.
+// shipMeshSlot is the hull slot a part fills, from the part's own m_meshType
+// (dreadconfig.VanityMeshSlot): "bridge", "forecastle", "hull" or "stern", ""
+// for an unknown id. It was read from the asset name until 2026-12-23, which
+// called every VAN_FH_* figurehead a forecastle; the Scout Heavy ones are
+// bridges.
 func shipMeshSlot(id int32) string {
-	item, ok := dreadconfig.VanityItemByID(sharedGearID(id))
-	if !ok {
-		return ""
-	}
-	if strings.HasPrefix(item.Name, "VAN_FH_") {
-		return "forecastle"
-	}
-	for _, tok := range strings.Split(item.Name, "_") {
-		switch tok {
-		case "Bridge", "Quarterdeck", "Quaterdeck":
-			return "bridge"
-		case "Forecastle", "FH":
-			return "forecastle"
-		case "Hull":
-			return "hull"
-		case "Stern":
-			return "stern"
-		}
-	}
-	return ""
+	return dreadconfig.VanityMeshSlot(sharedGearID(id))
 }
 
 // repairedShipMesh replaces, in a saved appearance, each hull part that cannot

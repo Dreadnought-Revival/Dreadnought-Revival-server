@@ -59,7 +59,8 @@ func vanityOffer(itemID int32) (isVanity, sold bool, price int32) {
 	if !ok {
 		return false, false, 0
 	}
-	if !dreadconfig.VanityItemIsSold(v) {
+	// Withdrawn ones are refused too; an owner still sees it (vanityCatalogSeeds).
+	if !dreadconfig.VanityItemIsSold(v) || dreadconfig.VanityItemIsWithdrawn(v.ItemID) {
 		return true, false, 0
 	}
 	// A ship's own hull is not sold for other ships of its hull line (see
@@ -120,10 +121,15 @@ func vanityCatalogSeeds(owned map[int32]struct{}, classes []int32) []gatewayCata
 	now := marketClock()
 	for _, v := range dreadconfig.VanityItems() {
 		_, sold, price := vanityOffer(v.ItemID)
-		if !sold {
+		_, have := owned[v.ItemID]
+		// An owner of a withdrawn item keeps its offers as before (marked
+		// owned); nobody else is shown it.
+		if !sold && !(have && dreadconfig.VanityItemIsWithdrawn(v.ItemID)) {
 			continue
 		}
-		_, have := owned[v.ItemID]
+		if !sold {
+			price = marketPrice("vanity", vanityPrice)
+		}
 		// The item's own name and description, in every language, as the
 		// locale objects the Market converter reads (as for hero ships,
 		// gateway_catalog.go). They went out as the asset's export name

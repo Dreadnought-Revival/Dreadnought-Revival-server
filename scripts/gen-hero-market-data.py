@@ -16,8 +16,9 @@ ship, just not in that shape:
 Also resolves the few Market texts that are not hero blueprints (STRINGS), such
 as the one original bundle description the client still carries.
 
-Writes data/assets/HeroMarketData.json and data/market-images/<icon>.png.
-Pure stdlib.
+Writes data/assets/HeroMarketData.json and data/market-images/<icon>.png, and
+for the cosmetics data/vanity/VanityTexts.json, CaptainTemplates.json and
+VanityMeshSlots.json. Pure stdlib.
 
     python3 scripts/gen-hero-market-data.py [/path/to/DreadGame]
 """
@@ -36,6 +37,7 @@ OUT_IMG = os.path.join(REPO, "data", "market-images")
 VANITY = os.path.join(REPO, "data", "vanity", "VanityItems_cooked.jsonl")
 OUT_VANITY_TEXT = os.path.join(REPO, "data", "vanity", "VanityTexts.json")
 OUT_TEMPLATES = os.path.join(REPO, "data", "vanity", "CaptainTemplates.json")
+OUT_MESH_SLOTS = os.path.join(REPO, "data", "vanity", "VanityMeshSlots.json")
 TEMPLATES = {g: os.path.join(GAME, "Content", "Generic", "Captain", "CharacterTemplates", "Captain_Template_%s_01.uasset" % g)
              for g in ("Male", "Female")}
 
@@ -259,32 +261,102 @@ def main():
     print(len(heroes), "heroes ->", OUT_JSON)
 
 
+def source_text(data, key):
+    """The English source string an asset carries beside a text's key (FText:
+    namespace, key, source). The client shows it where no .locres has the key."""
+    encoded = key.encode() + b"\0"
+    needle = struct.pack("<i", len(encoded)) + encoded
+    i = data.find(needle)
+    if i < 0:
+        return None
+    o = i + len(needle)
+    n = struct.unpack_from("<i", data, o)[0]
+    if n == 0 or not -4096 < n < 4096:
+        return None
+    return read_fstring(data, o)[0] or None
+
+
+def mesh_slot(data):
+    """m_meshType (EYMeshPartType) of a hull part asset: "HULL", "STERN",
+    "FORECASTLE" or "BRIDGE". A cooked asset leaves out a property that has its
+    default, and the default is the enum's first value, YMPT_HULL.
+
+    Read here because VanityItems_cooked.jsonl has 0 for every part. The asset
+    name does not tell: Scout Heavy's Eagle and Hermes figureheads and
+    Demeter_Bridge_FH are bridges."""
+    o = 4
+
+    def i32():
+        nonlocal o
+        v = struct.unpack_from("<i", data, o)[0]
+        o += 4
+        return v
+
+    if i32() != -4:  # legacy version
+        i32()
+    i32()
+    i32()
+    custom = i32()
+    o += custom * 20
+    i32()  # total header size
+    _, o = read_fstring(data, o)  # folder name
+    i32()  # package flags
+    count, offset = i32(), i32()
+    names = []
+    for _ in range(count):
+        name, offset = read_fstring(data, offset)
+        names.append(name)
+        offset += 4  # hashes
+    if "m_meshType" not in names or "ByteProperty" not in names:
+        return "HULL"
+    tag = struct.pack("<iiii", names.index("m_meshType"), 0, names.index("ByteProperty"), 0)
+    p = data.find(tag)
+    if p < 0:
+        return "HULL"
+    # size, array index, enum name, has-guid byte, value name
+    value = names[struct.unpack_from("<i", data, p + 16 + 8 + 8 + 1)[0]]
+    return value[len("YMPT_"):]
+
+
 def write_vanity(localized):
     """Cosmetics: their texts in every language, and which captain items each
     gender's template (Captain_Template_<g>_01, a YCharacterTemplate with
     m_meshes / m_materials) lets a captain wear.
 
     VanityTexts.json: {"<item id>": {"name": {...}, "subline": {...},
-    "description": {...}}} from m_itemUIData's keys. CaptainTemplates.json:
+    "description": {...}}} from m_itemUIData's keys; English falls back to the
+    source string in the asset itself (source_text). VanityMeshSlots.json:
+    {"<hull part id>": "BRIDGE"|...} from m_meshType. CaptainTemplates.json:
     {"Male": [ids], "Female": [ids]} -- the template's references are imports,
     so its name table is matched against the cosmetics' export names.
     """
     rows = [json.loads(l) for l in open(VANITY)]
     texts = {}
     by_name = {}
+    slots = {}
     for row in rows:
         item_id = row.get("m_itemSystemData", {}).get("m_itemID")
         if not item_id:
             continue
         by_name.setdefault(row["export"], []).append(item_id)
         ui = row.get("m_itemUIData") or {}
+        with open(os.path.join(GAME, row["file"][len("DreadGame/"):]), "rb") as f:
+            asset = f.read()
+        if item_id >> 24 == 20:
+            slots[str(item_id)] = mesh_slot(asset)
         entry = {}
         for field, key in (("name", "m_headline"), ("subline", "m_subline"), ("description", "m_description")):
-            text = localized(ui.get(key, ""))
+            text = localized(ui.get(key, "")) or {}
+            if ui.get(key) and not text.get("en"):
+                source = source_text(asset, ui[key])
+                if source and source.strip():  # several descriptions are one space
+                    text["en"] = source
             if text:
                 entry[field] = text
         if entry:
             texts[str(item_id)] = entry
+    with open(OUT_MESH_SLOTS, "w") as f:
+        json.dump(slots, f, indent=0, sort_keys=True)
     with open(OUT_VANITY_TEXT, "w") as f:
         json.dump(texts, f, ensure_ascii=False, sort_keys=True)
     templates = {}
@@ -304,6 +376,7 @@ def write_vanity(localized):
     with open(OUT_TEMPLATES, "w") as f:
         json.dump(templates, f, indent=1, sort_keys=True)
     print(len(texts), "cosmetic texts ->", OUT_VANITY_TEXT)
+    print(len(slots), "hull part slots ->", OUT_MESH_SLOTS)
     print({g: len(v) for g, v in templates.items()}, "template items ->", OUT_TEMPLATES)
 
 

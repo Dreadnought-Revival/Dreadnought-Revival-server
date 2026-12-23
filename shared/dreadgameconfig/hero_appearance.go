@@ -198,6 +198,11 @@ func ShipBlueprintDisplayInfo(loadoutID int32, hullLine, manufacturer string) (s
 
 // appearanceDisplayInfo writes an appearance as "m#m#m#m;emblem;paint;
 // pattern;decal", any slot it does not name from the hull line's default.
+//
+// A missing hull part is the one whose mesh slot no named part fills
+// (VanityMeshSlot), not the default at the same position in the list. The
+// Marauder's blueprint is [null, forecastle, hull, null]; filled by position
+// it got the line's default hull and stern -- two hulls and no bridge.
 func appearanceDisplayInfo(a HeroAppearance, hullLine, manufacturer string) string {
 	emblem, pattern, decal := DefaultShipVanityItemIDs(hullLine)
 	pick := func(own, fallback int32) string {
@@ -215,13 +220,18 @@ func appearanceDisplayInfo(a HeroAppearance, hullLine, manufacturer string) stri
 			mesh = append(mesh, itoa(id))
 		}
 	}
-	defaults := DefaultShipMeshPartIDs(hullLine)
-	for i := len(mesh); i < meshSlotCount; i++ {
-		if i < len(defaults) {
-			mesh = append(mesh, itoa(defaults[i]))
-		} else {
-			mesh = append(mesh, VanityUnsetSlot)
+	filled := map[string]bool{}
+	for _, id := range a.MeshParts {
+		filled[VanityMeshSlot(id)] = true
+	}
+	for _, id := range DefaultShipMeshPartIDs(hullLine) {
+		if slot := VanityMeshSlot(id); len(mesh) < meshSlotCount && !filled[slot] {
+			filled[slot] = true
+			mesh = append(mesh, itoa(id))
 		}
+	}
+	for len(mesh) < meshSlotCount {
+		mesh = append(mesh, VanityUnsetSlot)
 	}
 	return strings.Join([]string{
 		strings.Join(mesh, "#"),

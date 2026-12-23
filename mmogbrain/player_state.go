@@ -946,7 +946,10 @@ func persistSavePlayerDisplayInformation(database *sql.DB, playerPID string, pay
 	if err := database.QueryRow(`SELECT display_info FROM player_state WHERE user_id=?`, playerPID).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("save player display information: read stored: %w", err)
 	}
+	requested := displayInfo
 	displayInfo = ownedCaptainDisplayInfo(playerPID, stored, displayInfo)
+	// The client buys what it just put on: captain_pending_look.go.
+	rememberRefusedCaptainLook(playerPID, requested, displayInfo)
 
 	if _, err := database.Exec(`UPDATE player_state SET display_info=?, updated_at=datetime('now') WHERE user_id=?`,
 		displayInfo, playerPID); err != nil {

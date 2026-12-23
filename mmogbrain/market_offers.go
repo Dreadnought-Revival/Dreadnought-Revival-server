@@ -149,6 +149,7 @@ type marketBundle struct {
 	heroes          []string
 	vanity          []string // exact cosmetic names
 	vanityLike      []string // every cosmetic whose name contains this
+	extras          []string // exact cosmetic names added later (bundle_extras.go)
 	// havocUnlock: a Havoc unlockable (havoc.go) -- flagged HavocReward,
 	// bought only once the player's summed Havoc score reaches the threshold.
 	havocUnlock bool
@@ -165,32 +166,47 @@ const marketBundleIDBase = 9200000
 // marketBundles are the documented bundles with a known price. Their GP
 // component is NOT granted: a bundle is bought with GP here (there is no real
 // money), and Battle Ready: Recruit granted more GP (2,500) than it would
-// cost, which would mint GP. Missing from the client's data, so absent:
-// Keep 'em Flying decals (Rogue Cache), Hazmat Mask (Renegade Stash), Blaze
-// coatings, Protector decals, Lion's Mane figurehead, Gearhead Worksuit,
-// Good Fortune Cap, Vitra retrofits (Outlaw Hoard), Shugyosha outfit
-// (Recruit), Smuggler Cartel outfit and Harvest tint (Veteran), Mercenary
-// emblem and coating.
+// cost, which would mint GP.
+//
+// extras (added 2026-12-23) are contents this comment called missing from the
+// client's data until then; they are there under other asset names. See
+// bundle_extras.go for what that means for earlier buyers. Still absent:
+// Gearhead Worksuit and Good Fortune Cap (Outlaw Hoard), which are in no
+// captain template and would not be wearable.
 var marketBundles = []marketBundle{
 	{id: marketBundleIDBase + 1, name: "Rogue Cache", priceEUR: 14.99, credits: 15000, eliteDays: 7,
-		description: "Hanuman Hero Ship (Tier-III Oberon dreadnought), Colors of Mars coating, 15,000 Credits, 7 days of Elite Status.",
-		heroes:      []string{"Hanuman"}, vanity: []string{"VAN_PN_ColorsOfMars_DA"}},
+		description: "Hanuman Hero Ship (Tier-III Oberon dreadnought), Colors of Mars coating, Keep 'em Flying! decal, 15,000 Credits, 7 days of Elite Status.",
+		heroes:      []string{"Hanuman"}, vanity: []string{"VAN_PN_ColorsOfMars_DA"},
+		extras: []string{"VAN_DCL_Mechanic01_DA"}},
 	{id: marketBundleIDBase + 2, name: "Renegade Stash", priceEUR: 39.99, credits: 50000, eliteDays: 30,
-		description: "Zaratan Hero Ship (Tier-IV Oberon destroyer), Venomous decal, coating and holographic emblem, 50,000 Credits, 30 days of Elite Status.",
-		heroes:      []string{"Zaratan"}, vanity: []string{"VAN_DCL_Venomous_DA", "VAN_PN_Venomous_DA", "VAN_EMB_Ho_Venomousl_DA"}},
+		description: "Zaratan Hero Ship (Tier-IV Oberon destroyer), Venomous decal, coating and holographic emblem, Hazmat Mask, 50,000 Credits, 30 days of Elite Status.",
+		heroes:      []string{"Zaratan"}, vanity: []string{"VAN_DCL_Venomous_DA", "VAN_PN_Venomous_DA", "VAN_EMB_Ho_Venomousl_DA"},
+		extras: []string{"CH_Attachment_T3_Beanie_01", "CH_Attachment_T3_Beanie_01_F"}},
 	{id: marketBundleIDBase + 3, name: "Outlaw Hoard", featured: true, priceEUR: 69.99, credits: 200000, eliteDays: 180,
-		description: "Herja Hero Ship (Tier-III Jupiter Arms tactical cruiser), Trident Hero Ship (Tier-IV Jupiter Arms dreadnought), 200,000 Credits, 180 days of Elite Status.",
-		heroes:      []string{"Herja", "Trident"}},
+		description: "Herja Hero Ship (Tier-III Jupiter Arms tactical cruiser), Trident Hero Ship (Tier-IV Jupiter Arms dreadnought), Vitra retrofit, Lion's Mane figureheads, Blaze coating, Protector decal, 200,000 Credits, 180 days of Elite Status.",
+		heroes:      []string{"Herja", "Trident"},
+		// GUESS: which "Lion's Mane figurehead" and how many -- every asset of
+		// that name is given (the AssaultH one in Figureheads/ is "DO NOT USE";
+		// the heavy destroyer's is the Lion forecastle).
+		extras: []string{"VAN_T_SniperL_001_Bridge_DA", "VAN_T_SniperL_001_Forecastle_DA",
+			"VAN_T_SniperL_001_Hull_DA", "VAN_T_SniperL_001_Stern_DA",
+			"VAN_FH_AssaultL_Lionhead_DA", "VAN_FH_AssaultM_Lionhead_DA", "VAN_H_AssaultH_Lion_Forecastle_FH_DA",
+			"VAN_PN_Red_Gold_DA", "VAN_DCL_Lion_Chinese_DA"}},
 	{id: marketBundleIDBase + 4, name: "Battle Ready: Recruit", featured: true, priceEUR: 20.99, credits: 110000, eliteDays: 90,
-		description: "Marauder Hero Ship, 110,000 Credits, 90 days of Elite Status.",
-		heroes:      []string{"Marauder"}},
+		description: "Marauder Hero Ship, Shugyosha outfit, 110,000 Credits, 90 days of Elite Status.",
+		heroes:      []string{"Marauder"},
+		extras:      []string{"Body_Male_05", "Body_Female_04"}},
 	{id: marketBundleIDBase + 5, name: "Battle Ready: Veteran", featured: true, priceEUR: 41.99, credits: 220000, eliteDays: 180,
-		description: "Hermes Hero Ship with its ship vanity and figureheads, Laser Shades, 220,000 Credits, 180 days of Elite Status.",
-		heroes:      []string{"Hermes"}, vanity: []string{"CH_Attachment_LaserShades", "CH_Attachment_LaserShades_F"}, vanityLike: []string{"Hermes"}},
+		description: "Hermes Hero Ship with its ship vanity and figureheads, Laser Shades, Smuggler Cartel jumpsuit, Harvest tint, 220,000 Credits, 180 days of Elite Status.",
+		heroes:      []string{"Hermes"}, vanity: []string{"CH_Attachment_LaserShades", "CH_Attachment_LaserShades_F"}, vanityLike: []string{"Hermes"},
+		extras: []string{"Body_Male_03", "Body_Female_03", "Mat_Tint_Orange_Black"}},
 	{id: marketBundleIDBase + 6, name: "Mercenary Pack", priceEUR: 39.99, eliteDays: 30,
-		description: "Seven Hero Ships -- Morningstar, PCF Morningstar, Silesia, PCF Silesia, Outis, Huscarl, Kali -- Mercenary decals, 30 days of Elite Status.",
+		description: "Seven Hero Ships -- Morningstar, PCF Morningstar, Silesia, PCF Silesia, Outis, Huscarl, Kali -- Mercenary decals, emblem and coating, 30 days of Elite Status.",
 		heroes:      []string{"Morningstar", "PCF Morningstar", "Silesia", "PCF Silesia", "Outis", "Huscarl", "Kali"},
-		vanity:      []string{"VAN_DCL_Mercenary_DA", "VAN_DCL_Mercenary_Dark_DA"}},
+		vanity:      []string{"VAN_DCL_Mercenary_DA", "VAN_DCL_Mercenary_Dark_DA"},
+		// GUESS: the coating is the one named "Mercenary's" (the other two are
+		// the "Mercenary Desert" variants).
+		extras: []string{"VAN_EMB_FoundersMerc_DA", "VAN_PN_Founders_DA"}},
 	// The one bundle whose text survives in the client's own localization
 	// (key C0E97B7A405588EF5A18D0BAFD3D5349, all seven languages).
 	// GUESS: the price -- no source gives it; the cheapest documented bundle
@@ -217,8 +233,16 @@ func (b marketBundle) priceGP() int32 {
 	return marketPrice("bundle_"+strconv.Itoa(int(b.id)), int32(b.priceEUR*100+0.5)) // dashboard override (market_pricing.go)
 }
 
-// contents resolves a bundle's heroes and cosmetics to item ids.
+// contents resolves a bundle's heroes and cosmetics, extras included, to item
+// ids: what buying it grants.
 func (b marketBundle) contents() (heroes, vanity []int32) {
+	heroes, vanity = b.coreContents()
+	return heroes, append(vanity, b.extraItems()...)
+}
+
+// coreContents is what the bundle listed before extras; owning it is what
+// makes the bundle owned.
+func (b marketBundle) coreContents() (heroes, vanity []int32) {
 	for _, name := range b.heroes {
 		for _, h := range heroShipLoadouts {
 			if h.name == name {
@@ -275,10 +299,18 @@ func marketBundleCatalogSeeds(playerID string) []gatewayCatalogEntitySeed {
 	}
 	seeds := make([]gatewayCatalogEntitySeed, 0, len(marketBundles))
 	for _, b := range marketBundles {
-		heroes, vanity := b.contents()
+		heroes, vanity := b.coreContents()
 		owned := playerID != "" && len(heroes)+len(vanity) > 0
 		for _, id := range append(append([]int32{}, heroes...), vanity...) {
 			owned = owned && have[id]
+		}
+		// An owner is not shown extras they lack: the bundle must not look
+		// buyable again, whether the client judges that by "owned" or by the
+		// items (bundle_extras.go).
+		for _, id := range b.extraItems() {
+			if !owned || have[id] {
+				vanity = append(vanity, id)
+			}
 		}
 		seed := gatewayCatalogEntitySeed{
 			itemID: b.id,

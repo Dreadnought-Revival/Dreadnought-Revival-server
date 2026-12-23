@@ -7087,6 +7087,12 @@ func buildMmogPurchasePayload(requestName string, playerPID string, payload []by
 	if isHero {
 		pushShipGrants(pid, []int32{itemID})
 	}
+	// The look saved just before this purchase asked for the item; the reply
+	// to that save showed the old one, so send the new one
+	// (captain_pending_look.go).
+	if applyPendingCaptainLook(database, pid, itemID) {
+		squadHubInstance.push(pid, buildMmogSavePlayerDisplayInformationPayload("YA_SavePlayerDisplayInformation", pid))
+	}
 	if saleCampaign != "" {
 		squadHubInstance.push(pid, buildMmogRewardCurrenciesPayload(pid))
 	}

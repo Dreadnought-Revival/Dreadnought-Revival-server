@@ -80,6 +80,9 @@ func main() {
 	if n := refundFreeCosmeticPurchases(database); n > 0 { // vanity_ownership.go
 		log.WithField("purchases", n).Info("cosmetics: refunded purchases of free cosmetics")
 	}
+	if players, items := grantPastBundleExtrasIfEnabled(database); items > 0 { // bundle_extras.go
+		log.WithFields(logrus.Fields{"players": players, "items": items}).Info("market: granted past bundle buyers their added items")
+	}
 	defer func() {
 		if err := database.Close(); err != nil {
 			log.WithError(err).Warn("close database")

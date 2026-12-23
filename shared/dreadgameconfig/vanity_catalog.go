@@ -167,3 +167,27 @@ func VanityItemIsSold(v VanityItem) bool {
 // see and use at all: listed in the store (VanityItemIsSold). The free rule
 // only applies to these -- free NPC heads and test hair are not player items.
 func VanityItemIsPlayerFacing(v VanityItem) bool { return VanityItemIsSold(v) }
+
+// VanityItemIsWithdrawn reports a cosmetic the store no longer offers because
+// the game's own data is unfinished. It changes the offers only:
+// VanityItemIsSold (and so VanityItemIsPlayerFacing) stays true, so an owner
+// keeps it, can wear it, and it is not refunded as unwearable.
+//
+// Added 2026-12-23:
+//   - ThemedShips/.../DreadnoughtH_001 ("DreadH", 352256404-7): sold for Heavy
+//     Dreadnoughts, but its meshes are skinned to VH_DreadM_SKEL (Medium) and
+//     use the untextured "lambert1" material;
+//   - ThemedShips/.../SupportM_001 ("Akkoro", 352256379-82): every mesh uses
+//     a material called "white";
+//   - developer leftovers: the "[DNT] DO NOT USE" Lion's Mane figurehead
+//     (352256444) and the two 00_BASE items (paint 385810662, decal
+//     419365129).
+func VanityItemIsWithdrawn(itemID int32) bool {
+	return withdrawnVanityItems[itemID]
+}
+
+var withdrawnVanityItems = map[int32]bool{
+	352256404: true, 352256405: true, 352256406: true, 352256407: true,
+	352256379: true, 352256380: true, 352256381: true, 352256382: true,
+	352256444: true, 385810662: true, 419365129: true,
+}
