@@ -2114,6 +2114,7 @@ static void __fastcall HookDetermineLeader(void *gameMode) {
 #define OFF_GM_ONS_MID_CLASS 0xA68
 #define OFF_GM_ONS_BIG_CLASS 0xA78
 #define ONS_FIRST_WAVE_DELAY_MS 20000
+#define ONS_MIN_SHIP_GAP 3000.0f // GUESS: about an assault ship and a half
 #define RF_CDO_OR_ARCHETYPE 0x30
 #define OBJ_PENDING_KILL (1 << 29)
 
@@ -2142,6 +2143,54 @@ static OnsCreepState g_onsCreeps = {};
 static void *g_onsBigShip[2] = {}; // last seen command ship per team, for the position log
 static void *g_onsMidShip[2] = {}; // last seen assault ship per team, likewise
 static void *g_onsSmallShip[2] = {}; // a living fighter per team (smoke mode only)
+// Where the living assault and command ships are, from the last count
+// (CountOnslaughtCreeps) plus the ones spawned since.
+struct OnsShipPos {
+  float at[3];
+  int size, team;
+};
+static OnsShipPos g_onsShipPos[32];
+static int g_onsShipPosN = 0;
+static void AddOnslaughtShipPos(void *actor, int size, int team) {
+  uint8_t *comp = *(uint8_t **)((uint8_t *)actor + 0x198); // AActor::RootComponent
+  if (g_onsShipPosN >= 32 || !comp || !IsReadable(comp + 0x160, 12))
+    return;
+  OnsShipPos &p = g_onsShipPos[g_onsShipPosN++];
+  memcpy(p.at, comp + 0x160, sizeof(p.at));
+  p.size = size;
+  p.team = team;
+}
+// Distance from an actor to the nearest living assault or command ship.
+static float OnslaughtShipGap(void *actor) {
+  uint8_t *comp = *(uint8_t **)((uint8_t *)actor + 0x198);
+  if (!comp || !IsReadable(comp + 0x160, 12))
+    return 0.0f;
+  const float *a = (const float *)(comp + 0x160);
+  float best = 1e9f;
+  for (int i = 0; i < g_onsShipPosN; ++i) {
+    float dx = a[0] - g_onsShipPos[i].at[0], dy = a[1] - g_onsShipPos[i].at[1], dz = a[2] - g_onsShipPos[i].at[2];
+    float d = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (d < best)
+      best = d;
+  }
+  return best;
+}
+// The two assault ships of one team that are closest together (-1: fewer than
+// two), for the log.
+static float ClosestAssaultShips(int team) {
+  float best = -1.0f;
+  for (int i = 0; i < g_onsShipPosN; ++i)
+    for (int j = 0; j < i; ++j) {
+      const OnsShipPos &a = g_onsShipPos[i], &b = g_onsShipPos[j];
+      if (a.size != 1 || b.size != 1 || a.team != team || b.team != team)
+        continue;
+      float dx = a.at[0] - b.at[0], dy = a.at[1] - b.at[1], dz = a.at[2] - b.at[2];
+      float d = sqrtf(dx * dx + dy * dy + dz * dz);
+      if (best < 0.0f || d < best)
+        best = d;
+    }
+  return best;
+}
 static void OnslaughtSmokeKills(uint8_t *gm); // with the TE bot helpers
 static void *g_onsBigNav = nullptr; // the map's ONS_AITargetH_Navigation node, if any
 
@@ -2238,6 +2287,7 @@ static bool ClassIsAncestor(UObjectMin *c, void *ancestor) {
 // GObjects scan doing that per object once froze a host for 90 s (README).
 static void CountOnslaughtCreeps(uint8_t *gm, uint8_t *gs, int alive[2][3]) {
   memset(alive, 0, sizeof(int) * 6);
+  g_onsShipPosN = 0;
   void *cls[16];
   int csize[16], nc = 0;
   auto add = [&](void *c, int size) {
@@ -2272,6 +2322,8 @@ static void CountOnslaughtCreeps(uint8_t *gm, uint8_t *gs, int alive[2][3]) {
           break;
         if (team == 1 || team == 2) {
           alive[team - 1][csize[c]]++;
+          if (csize[c] >= 1)
+            AddOnslaughtShipPos(o, csize[c], team);
           {
             static void *s_hudDiagSeen[16];
             static int s_hudDiagN = 0;
@@ -2771,7 +2823,31 @@ static bool SpawnOnslaughtCreep(uint8_t *gm, uint8_t *gs, int team, int size, bo
         cand[nc++] = i;
   if (nc == 0)
     return false;
-  OnsSpawnPoint &p = st.points[cand[rand() % nc]];
+  int pick = cand[rand() % nc];
+  float gap = -1.0f;
+  if (size == 1) {
+    // Assault ships of both teams fly one closed route at the same speed, and
+    // a map has 7 or 9 points per team spread evenly along it (all 12
+    // Onslaught maps, read 2026-12-23). Picked at random, two or three of a
+    // team's six took the same point 8-16 s apart, or one came out where
+    // another was passing, and they stayed on top of each other for the rest
+    // of the match (operator's screenshot, Highlands 2026-12-23; also
+    // reported 2026-12-02, when spacing them in time was not enough). So take
+    // the point farthest from every living assault and command ship; the first
+    // one is random. GUESS: how the original server chose is not known.
+    int from = rand() % nc;
+    for (int i = 0; i < nc; ++i) {
+      int c = cand[(from + i) % nc];
+      float d = OnslaughtShipGap(st.points[c].actor);
+      if (d > gap) {
+        gap = d;
+        pick = c;
+      }
+    }
+    if (gap < ONS_MIN_SHIP_GAP) // no room now; the caller tries again
+      return false;
+  }
+  OnsSpawnPoint &p = st.points[pick];
   void *scene = ((tGetSceneManager)(g_base + RVA_COMBAT_SCENE_MANAGER))();
   if (!scene) {
     if (st.failed++ < 3)
@@ -2800,8 +2876,12 @@ static bool SpawnOnslaughtCreep(uint8_t *gm, uint8_t *gs, int team, int size, bo
     st.spawned++;
     if (size == 2)
       ++*(int32_t *)(gs + OFF_GS_ONS_BIG_SPAWNS + 4 * (team - 1));
+    if (size >= 1)
+      AddOnslaughtShipPos(pawn, size, team);
     Logf("onslaught creeps: spawned %s for team %d at %s -> %p%s", cn ? cn : "?", team, pn ? pn : "?", pawn,
          size == 2 ? " (command ship spawn notice)" : "");
+    if (size == 1)
+      Logf("onslaught creeps: assault ship point %d of %d, nearest other ship %.0f away", pick, nc, gap);
   } else if (st.failed++ < 20) {
     Logf("onslaught creeps: SpawnCreep returned null (%s, team %d, at %s)", cn ? cn : "?", team, pn ? pn : "?");
   }
@@ -2997,6 +3077,8 @@ static void OnslaughtCreepTick(uint8_t *gm) {
       s_lastCountLog = now;
       Logf("onslaught creeps: alive T1 %d/%d/%d T2 %d/%d/%d (small/mid/big); spawned %d, failed %d",
            alive[0][0], alive[0][1], alive[0][2], alive[1][0], alive[1][1], alive[1][2], st.spawned, st.failed);
+      Logf("onslaught creeps: closest two assault ships of a team: T1 %.0f, T2 %.0f", ClosestAssaultShips(1),
+           ClosestAssaultShips(2));
       for (int i = 0; i < 4; ++i) {
         int t = i & 1, big = i < 2;
         uint8_t *ship = (uint8_t *)(big ? g_onsBigShip[t] : g_onsMidShip[t]);
@@ -3017,9 +3099,9 @@ static void OnslaughtCreepTick(uint8_t *gm) {
       st.firstWave = true;
       // The fighters all at once; the assault and command ships ONE per team,
       // the rest through the top-up below at the mode's own interval (+0xA74,
-      // 8 s for assault ships). A map can have a single assault-ship point
-      // per team (Glacier: ONS_AITargetM_Spawn_T1/_T2), and with
-      // AllowCreepSpawnWhenColliding six ships were spawned there in the same
+      // 8 s for assault ships). A log line names a point without
+      // its number (Glacier has 7 per team, not one), and with
+      // AllowCreepSpawnWhenColliding six ships were spawned in the same
       // 60 ms (host log 2026-12-02 22:13:53). The operator saw "3 assault
       // ships stacked on my team"; that team's six stayed alive all match,
       // while the enemy's, destroyed and respawned one by one every 8 s,
