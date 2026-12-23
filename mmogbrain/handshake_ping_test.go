@@ -49,4 +49,20 @@ func TestPingDuringHandshakeKeepsTheConnection(t *testing.T) {
 	send(ping)
 	send(packet(22, 0x12))
 	reply(0x16)
+
+	// A plaintext ping after the digest: the client is about to switch its
+	// cipher on, so a plaintext answer would put its decryptor out of step.
+	// The first thing it reads must be the encrypted answer to the next ping.
+	send(ping)
+	key := protocol.DeriveSessionKey(make([]byte, 16)) // packet() sends a zero nonce
+	send(protocol.NewStreamCipher(key, 5).Encrypt(ping))
+	buf := make([]byte, 256)
+	n, err := client.Read(buf)
+	if err != nil {
+		t.Fatalf("no answer to the encrypted ping: %v", err)
+	}
+	frames, rest := protocol.ParseAppFrames(protocol.NewStreamCipher(key, 0).Decrypt(buf[:n]))
+	if len(frames) != 1 || len(rest) != 0 || !protocol.IsPingFrame(frames[0]) {
+		t.Fatalf("first bytes after the handshake are not an encrypted ping answer: %x", buf[:n])
+	}
 }

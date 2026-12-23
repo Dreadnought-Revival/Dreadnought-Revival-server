@@ -226,6 +226,29 @@ func handleMmogConn(log *logrus.Logger, conn net.Conn) {
 					"hex":    hex.EncodeToString(data),
 					"text":   string(data),
 				}).Info("mmog: plaintext application bytes")
+				// The same ping timer can also fire after the digest but
+				// before the client has read our 0x16 and switched its
+				// cipher on. A plaintext answer then arrives after the
+				// switch: the client runs it through its decryptor, the
+				// stream is out of step from there on, and it never
+				// understands the login reply (the login hangs until the
+				// player leaves it). Server logs of 2026-12-20, 22 and 23:
+				// 26 of 29 logins with such a ping hung, 2 of 1156 without.
+				// So it gets no answer; the next ping comes encrypted.
+				if appDecoder != nil {
+					kept := frames[:0]
+					for _, f := range frames {
+						if !protocol.IsPingFrame(f) {
+							kept = append(kept, f)
+						}
+					}
+					if len(kept) < len(frames) {
+						log.WithField("remote", remote).Info("mmog: left a plaintext ping unanswered, the client is switching its cipher on")
+					}
+					if frames = kept; len(frames) == 0 {
+						continue
+					}
+				}
 				if err := processMmogAppFrames(log, conn, remote, frames, nil, false, state); err != nil {
 					return
 				}
