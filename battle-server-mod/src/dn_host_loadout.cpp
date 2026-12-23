@@ -10896,21 +10896,30 @@ static void TeResetRoundState(uint8_t *gs);
 static bool TeSidesSwapped();
 static void TeSendTeamInfo(uint8_t *gs, bool force);
 
-// The match clock must outlast the round. GameInfo_TE_BP has m_maxMatchTime 20
-// and m_maxRoundTime 11, so the clock could end a match in the middle of its
-// deciding round: 2026-12-22, port 7907, 1-1 in round 3 ended as a draw 20 min
-// in. So a round starts with at least its own limit plus the break after it
-// on the clock (GS +0x4E4, seconds left, counted down by 0x36A080). GUESS: the
-// original's rule for this is unknown. Rounds 1-3 only: a match of drawn
-// rounds still ends on the clock, inside dn-dedicated's 45 min cap.
+// The HUD's "Round Time" is the match clock: the only time the TE HUD gets
+// (BP_SetTime <- 0x463C40 <- 0x562AC0) is GS +0x4E4, seconds left, counted down
+// by 0x36A080, which ends the match at 0. GameInfo_TE_BP has m_maxMatchTime 20
+// and m_maxRoundTime 11, so left alone the HUD counted the 20 minutes down
+// across all rounds (seen 2026-12-23). So every round puts its own limit on the
+// clock. GUESS: the original server did the same (its round code is not in the
+// exe). Rounds 1-4 only (three, or four with one draw): a match with more
+// drawn rounds ends on the clock, inside dn-dedicated's 45 min cap.
 #define OFF_GS_TIME_LEFT 0x4E4
-static void TeKeepMatchTime(uint8_t *gm, uint8_t *gs) {
-  int need = TeRoundTimeSecs(gm) + 60;
+#define TE_CLOCKED_ROUNDS 4
+static void TeSetRoundClock(uint8_t *gm, uint8_t *gs) {
   int32_t *left = (int32_t *)(gs + OFF_GS_TIME_LEFT);
-  if (g_te.round > 3 || *left <= 0 || *left >= need)
+  if (g_te.round > TE_CLOCKED_ROUNDS || *left <= 0)
     return;
-  Logf("te: round %d -- match clock %d s -> %d s, so it cannot end the round", g_te.round, *left, need);
-  *left = need;
+  Logf("te: round %d -- match clock %d s -> %d s (the HUD's Round Time)", g_te.round, *left, TeRoundTimeSecs(gm));
+  *left = TeRoundTimeSecs(gm);
+}
+// The clock must not reach 0 while the rounds run: not in a round's last
+// seconds (its own timer above ends it) and not in the break after it. Called
+// every second.
+static void TeHoldMatchClock(uint8_t *gs) {
+  int32_t *left = (int32_t *)(gs + OFF_GS_TIME_LEFT);
+  if (g_te.phase != TE_WAIT && g_te.phase != TE_DONE && g_te.round <= TE_CLOCKED_ROUNDS && *left > 0 && *left < 2)
+    *left = 2;
 }
 
 static void TeStartRound(uint8_t *gm, uint8_t *gs, DWORD now) {
@@ -10922,7 +10931,7 @@ static void TeStartRound(uint8_t *gm, uint8_t *gs, DWORD now) {
   g_te.peak[0] = g_te.peak[1] = 0;
   g_te.lastKiller = nullptr;
   memset(g_te.kills, 0, sizeof g_te.kills);
-  TeKeepMatchTime(gm, gs);
+  TeSetRoundClock(gm, gs);
   gs[OFF_GS_TE_TRANSITION] = 0;
   TeResetRoundState(gs);
   TeForceNetUpdate(gs);
@@ -11393,6 +11402,9 @@ static TeHudRow *TeHudRowFor(void *pri) {
     *free = {pri, 0, false};
   return free;
 }
+// Losses stay on the icons after the round ends: the result banner draws them
+// (0x49D0D0, a skull per eliminated ship) from the same list.
+static bool TeShowsLosses() { return g_te.phase == TE_ROUND || g_te.phase == TE_POST; }
 static void TeSendTeamInfo(uint8_t *gs, bool force) {
   if (!TeHudOn() || !IsReadable(gs + OFF_GS_PLAYER_ARRAY, 16))
     return;
@@ -11424,7 +11436,7 @@ static void TeSendTeamInfo(uint8_t *gs, bool force) {
     a.ids[k] = {a.idbuf[k], (int32_t)wcslen(a.idbuf[k]) + 1, 24};
     a.cls[k] = row && row->cls ? row->cls : pri[OFF_PRI_SHIP_CLASS];
     a.team[k] = team;
-    a.elim[k] = g_te.phase == TE_ROUND && row && row->had && !live ? 1 : 0;
+    a.elim[k] = TeShowsLosses() && row && row->had && !live ? 1 : 0;
     a.spotted[k] = pri[OFF_PRI_SPOTTED] ? 1 : 0;
     elimN += a.elim[k];
     spottedN += a.spotted[k];
@@ -11448,7 +11460,7 @@ static void TeSendTeamInfo(uint8_t *gs, bool force) {
     a.ids[k] = {a.idbuf[k], (int32_t)wcslen(a.idbuf[k]) + 1, 24};
     a.cls[k] = row ? row->cls : live;
     a.team[k] = b.team;
-    a.elim[k] = g_te.phase == TE_ROUND && row && row->had && !live ? 1 : 0;
+    a.elim[k] = TeShowsLosses() && row && row->had && !live ? 1 : 0;
     a.spotted[k] = b.pri[OFF_NPC_PRI_SPOTTED] ? 1 : 0;
     elimN += a.elim[k];
     spottedN += a.spotted[k];
@@ -11705,12 +11717,53 @@ static void TeOnKill(void *gameMode, void *killer, void *victimPawn, int victimC
   }
 }
 
+// The round score on the players' screens stayed 0 : 0 (operator, 2026-12-23,
+// at 1-0). Verified in the exe and in UI_HUD's scripts: when m_rounds arrives
+// (OnRep_Round -> 0x3A36F0) the client counts each side's won rounds itself
+// and hands them to the HUD (0x59EFD0 -> 0x55B930 -> 0x4CF810 "m_teamState"),
+// but the two numbers the HUD shows, 0x396A70 / 0x396B00, are 0 while the
+// other side's m_numPlayersT2/T1 (GameState +0x4FC/+0x4F8) is 0. Those are not
+// replicated; the client counts them in 0x384F80, which gives up at the first
+// player state without a team -- and this listen host's own local player has
+// none (scoreboard census "local players 1/0/0/0"). A dedicated server had no
+// such player. So its player state is not sent to the clients: RemoteRole
+// ROLE_None, set on the first tick, before anyone can join.
+static void TeHideHostPlayer(uint8_t *gs) {
+  static void *s_doneFor = nullptr;
+  if (s_doneFor == gs || !IsReadable(gs + OFF_GS_PLAYER_ARRAY, 16))
+    return;
+  uint8_t **arr = *(uint8_t ***)(gs + OFF_GS_PLAYER_ARRAY);
+  int count = *(int32_t *)(gs + OFF_GS_PLAYER_ARRAY + 8);
+  if (count <= 0 || count > 256 || !IsReadable(arr, (size_t)count * 8))
+    return;
+  for (int i = 0; i < count; ++i) {
+    uint8_t *p = arr[i];
+    if (!IsReadable(p, OFF_PRI_TEAM + 1) || !IsReadable(p + OFF_ACTOR_OWNER, 8) || p[OFF_PRI_TEAM] != 0)
+      continue;
+    uint8_t *c = *(uint8_t **)(p + OFF_ACTOR_OWNER);
+    if (!IsReadable(c, OFF_PC_NETCONNECTION + 8) || !ClassChainContains((UObjectMin *)c, "PlayerController") ||
+        *(void **)(c + OFF_PC_NETCONNECTION))
+      continue; // only the controller without a connection: the host's own
+    int off = PropOffset((UObjectMin *)p, "RemoteRole");
+    s_doneFor = gs;
+    if (off <= 0 || off > 0x400 || p[off] > 3) {
+      Logf("te: host's own player state %p -- RemoteRole not found (offset %d); the round score stays 0 : 0", p, off);
+      return;
+    }
+    Logf("te: host's own player state %p (no team, %d player states so far) no longer sent to clients: RemoteRole "
+         "(+0x%X) %d -> 0, so they can count the teams and show the round score", p, count, off, p[off]);
+    p[off] = 0;
+    return;
+  }
+}
+
 // Every second, from the game-mode timer.
 static void TeRoundsTick(uint8_t *gm) {
   __try {
     uint8_t *gs = TeGameState(gm);
     if (!gs)
       return;
+    TeHideHostPlayer(gs);
     // Crash guard, on every TE host: never an empty m_rounds.
     if (!TeLastRound(gs))
       TeOpenRound(gs, g_te.gm == gm && g_te.round > 0 ? g_te.round : 1);
@@ -11726,6 +11779,7 @@ static void TeRoundsTick(uint8_t *gm) {
            *(int32_t *)(gm + OFF_GM_KILLS_FOR_WINNING));
       *(int32_t *)(gm + OFF_GM_KILLS_FOR_WINNING) = ONS_KILL_LIMIT_OFF;
     }
+    TeHoldMatchClock(gs);
     int alive[2];
     TeCountShips(alive);
     if (gs[OFF_GS_MATCH_RUNNING] && g_te.phase != TE_DONE)
