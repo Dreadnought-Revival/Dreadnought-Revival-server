@@ -27,6 +27,10 @@ type gatewaySession struct {
 	UserID    string
 	Username  string
 	createdAt time.Time
+	// marketDelivered: the virtual item catalog, the last and largest of the
+	// client's market requests, reached the client on this session
+	// (handleGWLogout).
+	marketDelivered bool
 }
 
 const gatewaySessionTTL = 24 * time.Hour
@@ -312,8 +316,55 @@ func gatewayUsernameTag(username, userID string) string {
 }
 
 // handleGWLogout handles POST /api/v1/authentication/logout.
+//
+// A session that never got its market catalog is answered 404, "Session not
+// found", one of the failures the client's destroy-session request lists for
+// itself (its constructor 0x142AACAE0).
+//
+// Why: a 2xx here (0x142AB91D0 accepts 200-206) runs the handler 0x142AB2310,
+// which fires the session-destroyed event 0x143D9C160. On it the MarketManager
+// drops ALL of its subscribers (0x1403B9E70, bound in 0x1403C5B40). The mmog
+// client is the one subscriber that hands the market to the shop, and it
+// subscribes once per process (0x142A33C70, called by UYGameEngine::Browse
+// 0x140535840 only while its flag +0x3520 is unset). So after a logout the
+// next login still fetches the catalogs and logs "Received all market data",
+// but nothing receives them: no offers, every module costs 0 and nothing can
+// be bought until the game restarts. It happens when a login hangs, the player
+// leaves it with Escape and logs in again (client logs 2026-12-15..23: all 16
+// sessions with that path lost the market, 0 purchases). A 4xx is final
+// (0x142ABBAA0 retries only 5xx), so the event never fires and the
+// subscription survives. The next login creates a new session either way
+// (0x14041B750).
+//
+// A session that did get the catalog keeps the plain 200: its client already
+// holds the market.
 func handleGWLogout(w http.ResponseWriter, r *http.Request, claims jwt.MapClaims) {
+	if authHdr := r.Header.Get("Authorization"); strings.HasPrefix(authHdr, "Session ") {
+		sessionsMu.Lock()
+		sess, ok := sessions[parseGatewaySessionID(authHdr)]
+		sessionsMu.Unlock()
+		if ok && !sess.marketDelivered {
+			logrus.WithField("pid", normalizedPlayerStatePID(sess.UserID)).Info("gateway: logout before the market was delivered, answered 404 so the client keeps its market subscription")
+			http.Error(w, `{"error":"session not found"}`, http.StatusNotFound)
+			return
+		}
+	}
 	gwJSON(w, map[string]any{})
+}
+
+// markGatewayMarketDelivered records on the request's session that its item
+// catalog arrived.
+func markGatewayMarketDelivered(authHdr string) {
+	if !strings.HasPrefix(authHdr, "Session ") {
+		return
+	}
+	id := parseGatewaySessionID(authHdr)
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	if sess, ok := sessions[id]; ok {
+		sess.marketDelivered = true
+		sessions[id] = sess
+	}
 }
 
 // handleGWLegalByLanguage routes /api/v1/account/legal/{lang}/text (any
@@ -594,6 +645,9 @@ func handleGWCatalog(w http.ResponseWriter, r *http.Request, claims jwt.MapClaim
 		return
 	}
 	entry.Info("gateway: catalog delivered")
+	if gatewayCatalogResponseKey(r.URL.Path) == "item_catalog_virtual" {
+		markGatewayMarketDelivered(r.Header.Get("Authorization"))
+	}
 }
 
 func gatewayCatalogResponseKey(path string) string {
