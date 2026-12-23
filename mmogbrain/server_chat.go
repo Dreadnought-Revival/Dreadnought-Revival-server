@@ -165,13 +165,17 @@ func buildMmogServerChatPush(text string) []byte {
 }
 
 // playersInBattle are the players with a place in a running match.
-func playersInBattle() map[string]bool {
+func playersInBattle() map[string]bool { return playersInBattleWhere("") }
+
+// playersInBattleWhere is playersInBattle with an extra SQL condition on the
+// match m.
+func playersInBattleWhere(and string) map[string]bool {
 	in := map[string]bool{}
 	database := currentMmogPlayerStateDB()
 	if database == nil {
 		return in
 	}
-	rows, err := database.Query(`SELECT DISTINCT s.user_id FROM match_slots s JOIN matches m ON m.id=s.match_id WHERE m.status='active'`)
+	rows, err := database.Query(`SELECT DISTINCT s.user_id FROM match_slots s JOIN matches m ON m.id=s.match_id WHERE m.status='active' ` + and)
 	if err != nil {
 		logrus.WithError(err).Warn("server chat: could not read who is in a battle")
 		return in
@@ -205,9 +209,12 @@ func postServerLine(peer *socialPeer, text string, inBattle bool) error {
 // postServerLineToAll posts one Server line to everyone in the Global channel
 // and returns how many it went to. line writes each player's copy.
 func (h *socialHub) postServerLineToAll(text string, line func(pid string) string) int {
-	battle := playersInBattle()
+	battle, havoc := playersInBattle(), playersInHavoc()
 	sent := 0
 	for _, peer := range h.peersIn(defaultChatChannels[0]) {
+		if havoc[squadPID(peer.playerID)] {
+			continue // the Havoc HUD shows a white box for it, havoc_chat.go
+		}
 		_ = postServerLine(peer, line(peer.playerID), battle[squadPID(peer.playerID)])
 		sent++
 	}
@@ -237,6 +244,9 @@ func (h *socialHub) serverLine(text string) int {
 // serverLineTo posts one Server line to one player only (the message of
 // the day).
 func serverLineTo(peer *socialPeer, text string) error {
+	if playersInHavoc()[squadPID(peer.playerID)] {
+		return nil // havoc_chat.go
+	}
 	return postServerLine(peer, text, playersInBattle()[squadPID(peer.playerID)])
 }
 

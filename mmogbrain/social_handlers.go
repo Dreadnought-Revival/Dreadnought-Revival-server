@@ -294,23 +294,24 @@ func handleChatMethod(r socialRequest) map[string]any {
 		others := withChatFilter(notice, body, false)
 		own := withChatFilter(notice, body, true)
 		echoed := false
+		havoc := playersInHavoc()
 		for _, p := range r.hub.peersIn(name) {
 			if p == r.peer {
-				_ = p.send(own)
+				_ = p.sendChat(own, havoc)
 				echoed = true
 				continue
 			}
 			if r.hub.ignores(p.playerID, r.peer.playerID) {
 				continue
 			}
-			_ = p.send(others)
+			_ = p.sendChat(others, havoc)
 		}
 		// The sender sees their own line only from this echo. A client that
 		// reconnected keeps its match room's name while the new connection is
 		// not a member of it (match rooms are joined at the travel push): the
 		// others got the line, the sender saw nothing (2026-11-10 audit).
 		if !echoed {
-			_ = r.peer.send(own)
+			_ = r.peer.sendChat(own, havoc)
 		}
 		return socialOK(map[string]any{"channel": name})
 
@@ -352,10 +353,11 @@ func handleChatMethod(r socialRequest) map[string]any {
 		if peer == nil {
 			return socialError("recipient is offline")
 		}
+		havoc := playersInHavoc()
 		if peer != r.peer {
-			_ = peer.send(withChatFilter(notice, body, false))
+			_ = peer.sendChat(withChatFilter(notice, body, false), havoc)
 		}
-		_ = r.peer.send(own)
+		_ = r.peer.sendChat(own, havoc)
 		return socialOK(nil)
 
 	case "chat.report":

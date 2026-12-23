@@ -137,6 +137,9 @@ type socialPeer struct {
 	// serverProfileSent is set once this connection was sent the Server
 	// sender's user.profile (sendServerProfile, server_chat.go).
 	serverProfileSent bool
+	// heldChat are the chat lines kept while the player is in Havoc
+	// (havoc_chat.go).
+	heldChat []any
 }
 
 // Limits on what a player sends to others (2026-11-10 social audit). The

@@ -492,6 +492,7 @@ func releaseMatchSlots(database *sql.DB, pid string, matchIDs []string) error {
 		}
 	}
 	stopEmptiedBattleServers(emptied, pid)
+	releaseHavocChat(pid) // the lines kept while they played Havoc, havoc_chat.go
 	return nil
 }
 
