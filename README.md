@@ -118,7 +118,7 @@ bash scripts/start-services.sh      # starts all six services, then health-check
 bash scripts/stop-services.sh
 ```
 
-`start-services.sh` refuses to double-start anything already running, pins each service's `DB_PATH` so the working directory cannot decide which database is opened, and prints the listening sockets when it finishes. Logs land in `run/<service>.log`.
+`start-services.sh` refuses to double-start anything already running, pins each service's `DB_PATH` so the working directory cannot decide which database is opened, and prints the listening sockets when it finishes. Logs land in `run/<service>.log`. As root on a systemd host it puts the services into a scope of their own (`dreadnought-services.scope`), so the end of a login session cannot take them down.
 
 A healthy start ends with sockets on 80, 443, 8081-8085, 48843 and 65443.
 

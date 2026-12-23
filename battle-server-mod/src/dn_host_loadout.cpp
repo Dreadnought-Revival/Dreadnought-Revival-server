@@ -12710,6 +12710,20 @@ static void HavocSmokeKill() {
   }
 }
 
+// The wave time bonus of the game's own table PvEWaveScoring_Havoc
+// (YWaveScoringData): m_maxBonus 500, m_pointsLostPerSecond 15 and, by wave,
+// m_timeLimitA (300 s from wave 8 on). Nothing left in this exe reads it.
+// Paid as team XP, the run's score, since 2026-12-23 (operator).
+// GUESS: the rule (the full bonus up to m_timeLimitA, then 15 less per second;
+// m_timeLimitB, 2000 s in every row, is not used), that it counted into the
+// score, and that the clock stops at the last enemy, not at the last XP drop.
+static int HavocWaveTimeBonus(int wave, int secs) {
+  static const int kLimitA[] = {80, 100, 120, 160, 200, 240, 280, 300};
+  int row = wave < 1 ? 0 : wave > 8 ? 7 : wave - 1;
+  int over = secs - kLimitA[row];
+  return over <= 0 ? 500 : HvcMax(0, 500 - 15 * over);
+}
+
 static void HavocDirectorTick(uint8_t *gm) {
   static void *s_for = nullptr;
   static int s_on = 0, s_phase = -1, s_wave = 0, s_secs = 0, s_waitStart = 0, s_peakAlive = 0;
@@ -12985,6 +12999,11 @@ static void HavocDirectorTick(uint8_t *gm) {
       Logf("havoc: wave %d over after %d s (%s)", s_wave, s_secs,
            fastEnd ? "fast-waves test switch" : bpOver ? "BP: SetSpecialWaveConditionsFulfilled"
            : s_peakAlive ? "fallback: 60 s after the last kill" : "fallback: nothing spawned");
+      if (!fastEnd && s_peakAlive > 0) {
+        int fought = HvcMax(0, s_secs - s_clearSecs), bonus = HavocWaveTimeBonus(s_wave, fought);
+        Logf("havoc: wave %d time bonus %d (last enemy gone after %d s)", s_wave, bonus, fought);
+        HavocAddXP(gm, bonus, "wave time bonus");
+      }
       s_clearSecs = 0;
       *(int32_t *)(gs + OFF_HVC_GS_WAVE_DURATION) = s_secs;
       HavocEndWaveModifiers();

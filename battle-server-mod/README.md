@@ -66,6 +66,7 @@ files (beside the executable, or the matching `DN_HOST_*=1` variable) remain:
 | --- | --- |
 | `dn_host_conquest_smoke.txt`, `dn_host_te_smoke.txt`, `dn_host_onslaught_smoke.txt`, `dn_host_havoc_smoke.txt` | Smoke tests: start the match with nobody joined |
 | `dn_host_havoc_fast_waves.txt` | Smoke tests: short Havoc waves |
+| `DN_HOST_HAVOC_SMOKE_WAVES=first-last` (environment only) | Havoc smoke test: the waves it plays (`7-16`; `21-23` covers the loop after wave 22); wave 4 without it |
 | `dn_host_no_te_spawns.txt`, `dn_host_no_te_winner_lock.txt`, `dn_host_no_te_hud.txt` | Off-switches for Team Elimination parts not yet verified live |
 | `dn_host_no_havoc_jets.txt`, `dn_host_no_havoc_respawn_block.txt` | Off-switches for Havoc parts not yet verified live |
 | `dn_host_no_ceres_buff_end.txt` | Off-switch for the Ceres buff end, not yet verified live |
@@ -408,6 +409,12 @@ after its respawn time (2 / 8 / 180 s). The command ship is the fleet tier's
 variant (`m_bigCreepClassVet/Leg`). Alive ships are counted from GObjects by
 class pointer, once a second. Log: `onslaught creeps: N spawn points`,
 `first wave`, `spawned VH_ONS_... for team N at ONS_...`, and any failure.
+
+`SpawnCreep`'s own check (`0x27D740`) counts wrecks, which stay about 15 s, so
+the creep manager's cap is twice the fighter maximum (2026-12-23). At the
+maximum itself every respawn was refused until the wreck was gone (median 114
+refusals a match, 16.5 s from kill to respawn). The mod still keeps only 12
+living fighters a team. Log: `creep manager ... -> 24 / 48`.
 
 Fighters are creeps (`SpawnCreep`). Assault ships and command ships are not:
 they are normal AI ships. The mod spawns them with `UWorld::SpawnActor` and
@@ -1502,6 +1509,14 @@ servers report per-kill detail").
 Expected log: none per kill; the `battle result` line in mmogbrain's log shows
 the contract progress ("contracts: progress").
 
+Conquest's game mode does not go through `0x375F30`: its vtable holds
+`AYGameMode_Multiplayer::Killed` (`0x375850`) itself, so no Conquest kill was
+ever recorded. `HookMultiplayerKilled` records them since 2026-12-23. It is
+installed on every host and does nothing extra in the other modes (Havoc's kill
+score, on the same function, is in it too). Log, first 40 kills:
+`kills: class N ship destroyed (Multiplayer Killed) -- ...`. A kill made while
+the killer has no ship counts with the last ship they flew.
+
 ## Ribbons announced in the match (added 2026-10-15)
 
 No ribbon ever showed during a match: the host's reward path (`0x426DC0`) only
@@ -1833,6 +1848,10 @@ Stage 2 (2026-10-19), from GameState_Havoc_BP / PVE_HordeManager_BP bytecode
   `SetSpecialWaveConditionsFulfilled(true)` (bool thunk `0x777000`, hooked)
   once the enemies are dead AND every XP drop is picked up or gone. GUESS
   fallbacks: 60 s after the last kill, 120 s with nothing spawned.
+- **Wave time bonus** (2026-12-23): up to 500 team XP per cleared wave, from the
+  game's `PvEWaveScoring_Havoc` table: all of it up to the wave's time limit
+  (80 s on wave 1, 300 s from wave 8), then 15 less per second. GUESS: how the
+  original applied it. Log: `havoc: wave N time bonus B (last enemy gone after S s)`.
 - **XP**: `StarterXP` 750 once (a DoOnce in the BP), XP drops 275 / boss 750
   (pickup BPs), and `m_monsterKillXP` 25 per wave enemy killed (the scoring
   row HavocXPKill scores the same 25; GUESS: paid to the group).
