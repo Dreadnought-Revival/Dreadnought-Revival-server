@@ -1917,7 +1917,7 @@ func buildMmogPlayerDataPayload(rt string, playerPID string) []byte {
 	// The player's daily contracts: Quests and the three DailyContract* fields,
 	// read together from this object (0x2A70DA0 -> 0x2A69310). See
 	// daily_contracts.go.
-	b, stack = appendContractStateFields(b, stack, currentContracts(playerPID, time.Unix(int64(now), 0)))
+	b, stack = appendContractStateFields(b, stack, clientContracts(playerPID, time.Unix(int64(now), 0)))
 	b = protocol.AppendStringField(b, "FreeXp", strconv.Itoa(int(state.freeXP)))
 	// Each ship's XP. Was always sent EMPTY, so the client never knew any ship
 	// had XP and research could only ever be paid with free XP (live,
@@ -5362,7 +5362,7 @@ func buildMmogDailyContractsDataPayloadForPlayer(playerPID string) []byte {
 	// the root. See mpquest_contracts.go -- without it the quest cycle recurses.
 	b, stack = appendMmogContractCatalog(b, stack, now)
 	// The player's own contracts, as on the player object (daily_contracts.go).
-	b, _ = appendContractStateFields(b, stack, currentContracts(playerPID, now))
+	b, _ = appendContractStateFields(b, stack, clientContracts(playerPID, now))
 	return b
 }
 

@@ -880,6 +880,15 @@ func processMmogAppFrames(log *logrus.Logger, conn net.Conn, remote string, fram
 						return err
 					}
 				}
+				// ...and the contracts, for the same reason (contractResendDue).
+				if contractResendDue(state.playerPID, time.Now()) {
+					if pushID, err := uuid.NewRandom(); err == nil {
+						push := protocol.BuildResponseFrame(pushID, frame.MsgType, buildMmogContractRefreshPush(state.playerPID))
+						if err := writeMmogAppResponse(log, conn, remote, pushID, "YA_ContractRefresh", push, appEncoder, encryptResponses, "contract push failed", "sent YA_ContractRefresh push after profile refresh"); err != nil {
+							return err
+						}
+					}
+				}
 			}
 			if requestName == "YA_UnlockItem" && claimItemPushEnabled {
 				// OFF BY DEFAULT because it is DESTRUCTIVE. Measured twice on a

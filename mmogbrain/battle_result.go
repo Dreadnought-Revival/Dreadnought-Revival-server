@@ -528,8 +528,13 @@ func battleResultHandler(w http.ResponseWriter, r *http.Request) {
 				"from_mod": q.Has("ct")}).Info("statistics: match recorded")
 		}
 		// Daily contracts: this match's progress. Completed ones pay when the
-		// player claims them, not here (daily_contracts.go).
-		if applyContractProgress(pid, battleContractMatch(res, q), time.Now()) {
+		// player claims them, not here (daily_contracts.go). A custom room
+		// match does not count, for the reason it pays nothing (above): its
+		// host picks the bots, so contracts could be farmed (operator,
+		// 2026-12-23). The original's rule for custom matches is not known.
+		if !matchIsCustom(currentMmogPlayerStateDB(), match) &&
+			applyContractProgress(pid, battleContractMatch(res, q), time.Now()) {
+			noteContractProgress(pid, time.Now())
 			squadHubInstance.push(pid, buildMmogContractRefreshPush(pid))
 		}
 		// The hangar's credits only change through YA_RewardCurrencies, whose
@@ -1021,7 +1026,7 @@ func battleContractMatch(res battleResult, q url.Values) contractMatch {
 	m := contractMatch{outcome: res.outcome, kills: res.kills}
 	database := currentMmogPlayerStateDB()
 	if database != nil {
-		_ = database.QueryRow(`SELECT game_mode FROM matches WHERE battle_match_id=? AND battle_match_id<>'' LIMIT 1`, res.match).Scan(&m.mode)
+		_ = database.QueryRow(`SELECT game_mode FROM matches WHERE battle_match_id=? AND battle_match_id<>'' LIMIT 1`, adminBaseBattleID(res.match)).Scan(&m.mode)
 	}
 	if q.Has("kl") {
 		m.hasDetail = true

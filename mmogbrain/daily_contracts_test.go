@@ -80,6 +80,13 @@ func TestNewPlayerGetsDailyContracts(t *testing.T) {
 	payload := buildMmogPlayerGetPayload(contractTestPID)
 	quests := extractNamedMmogArray(t, payload, "Quests")
 	for _, c := range st.entries {
+		// Without Elite the elite slot is kept but not listed (clientContracts).
+		if c.slot >= mpQuestNumBaseContractSlots {
+			if bytes.Contains(quests, protocol.AppendStringField(nil, "eid", strconv.FormatInt(c.entryID, 10))) {
+				t.Errorf("YA_PlayerGet lists the elite contract %s without Elite", c.quest)
+			}
+			continue
+		}
 		if !bytes.Contains(quests, protocol.AppendStringField(nil, "id", c.quest)) ||
 			!bytes.Contains(quests, protocol.AppendStringField(nil, "eid", strconv.FormatInt(c.entryID, 10))) {
 			t.Errorf("YA_PlayerGet Quests lacks %s (eid %d)", c.quest, c.entryID)

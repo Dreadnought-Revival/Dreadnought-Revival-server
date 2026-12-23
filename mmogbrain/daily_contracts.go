@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"math/rand"
 	"os"
 	"strconv"
@@ -64,7 +65,12 @@ import (
 //     the YA_RewardCurrencies push, whose handler assigns the balance.
 //   - NOT original: a claim also pays GP (contract_gp_reward, 200 by
 //     default, set on the admin dashboard; operator 2026-11-07). The card
-//     cannot show it; the push above carries the new GP balance too.
+//     cannot show it (issue #17): its reward is the quest asset's
+//     m_FPReward, and ContractTable's CR/RP (row +0x18/+0x1C) go nowhere --
+//     the one consumer of the rows found (0x3FC1B0 -> 0x404440 -> 0x402DB0)
+//     reads +0x20, +0x24 and +0x28 and empties the copy. So a paid claim also
+//     says the amount in a Server chat line (announceContractGP). The push
+//     above carries the new GP balance.
 //   - What counts is each quest's own filters (mpquest_rules_gen.go).
 //
 // So a slot is refilled once per day: an empty slot (never filled, or its
@@ -389,6 +395,70 @@ func readContractState(database *sql.DB, pid string) contractState {
 	return st
 }
 
+// clientContracts is currentContracts as the player's client may see it.
+//
+// The client marks a contract Elite by its POSITION in the list, not by its
+// slot (0x306700: elite when the entries listed before it number
+// m_numBaseContractSlots or more; an entry it cannot resolve is not counted,
+// so there is no padding). The list holds only filled slots, so after a
+// player without Elite claimed one base contract the slot-3 one moved into a
+// base position: a normal-looking contract that never counted
+// (applyContractProgress). Without Elite the elite slot is therefore left
+// out -- which is also what the screen needs for its own card: UpdateContracts
+// gives a card past the end of the list "cooldown", and the LAST such card,
+// without Elite, the Elite promo ("BECOME ELITE TO ACTIVATE THIS CONTRACT").
+// The contract is kept and listed again once Elite is active
+// (pushMembershipChanged).
+//
+// A COMPLETED elite contract (finished before Elite ran out) stays listed so
+// it can still be claimed, even where that puts it in a base position; nothing
+// is counted on it any more.
+func clientContracts(pid string, now time.Time) contractState {
+	st := currentContracts(pid, now)
+	if int64(membershipExpiresAt(pid)) > now.Unix() {
+		return st
+	}
+	listed := st.entries[:0]
+	for _, c := range st.entries {
+		if c.slot < mpQuestNumBaseContractSlots || c.state == "completed" {
+			listed = append(listed, c)
+		}
+	}
+	st.entries = listed
+	return st
+}
+
+// --- sent again in the hangar ---------------------------------------------------
+
+// The refresh pushed with a match result can arrive while the player is still
+// on the battle map, and the hangar then showed the old progress until a
+// restart (player reports 2026-12-23; THEORY -- the same as the credits, see
+// the YA_RefreshPlayerProfile branch in response_connection.go). So after a
+// match that moved a contract, the list is sent again when the client asks
+// for YA_RefreshPlayerProfile.
+//
+// Repeating it is safe: the handler (0x2A391E0 -> 0x2A79B20) destroys the old
+// entries and parses the new list, and the screen's manager (0x306700)
+// rebuilds its own from that, so nothing is duplicated. The hangar menu has a
+// path that claims completed entries on a contract update (0x4BA140 ->
+// 0x4C4770 -> 0x4C7690); the post-match and login pushes already reach the
+// client the same way, and a claim pays once (column paid).
+//
+// The client may ask more than once after a match (and can ask before it is
+// back), so this is a window, not a one-shot. GUESS: 10 minutes.
+const contractResendWindow = 10 * time.Minute
+
+var contractProgressAt sync.Map // pid -> time.Time of the last counted match
+
+func noteContractProgress(pid string, now time.Time) {
+	contractProgressAt.Store(normalizedPlayerStatePID(pid), now)
+}
+
+func contractResendDue(pid string, now time.Time) bool {
+	at, ok := contractProgressAt.Load(normalizedPlayerStatePID(pid))
+	return ok && now.Sub(at.(time.Time)) < contractResendWindow
+}
+
 // --- reroll, acknowledge --------------------------------------------------------
 
 // replaceDailyContract rerolls an active contract, once per day.
@@ -619,7 +689,7 @@ func buildMmogContractReplacePayload(pid string, payload []byte) []byte {
 	var b []byte
 	var stack []int
 	b = protocol.AppendStringField(b, "RT", "YA_ContractReplace")
-	b, _ = appendContractStateFields(b, stack, currentContracts(pid, now))
+	b, _ = appendContractStateFields(b, stack, clientContracts(pid, now))
 	return b
 }
 
@@ -635,11 +705,31 @@ func buildMmogContractRemovePayload(pid string, payload []byte) []byte {
 	if credits > 0 || gp > 0 {
 		squadHubInstance.push(pid, buildMmogRewardCurrenciesPayload(pid))
 	}
+	announceContractGP(pid, gp)
 	var b []byte
 	var stack []int
 	b = protocol.AppendStringField(b, "RT", "YA_ContractRemove")
-	b, _ = appendContractEntries(b, stack, "Contracts", currentContracts(pid, time.Now()).entries)
+	b, _ = appendContractEntries(b, stack, "Contracts", clientContracts(pid, time.Now()).entries)
 	return b
+}
+
+// contractGPLine is the Server chat line for the GP a claim paid: the contract
+// card cannot show it (see the rules above, issue #17). NOT original, like the
+// GP itself; the wording is ours.
+func contractGPLine(gp int32) string {
+	return fmt.Sprintf("Daily contract claimed: +%d GP on top of the credits.", gp)
+}
+
+// announceContractGP tells the claiming player what GP was paid; nothing when
+// none was (contract_gp_reward 0, or nothing to pay), and nothing with
+// DN_SERVER_CHAT=0.
+func announceContractGP(pid string, gp int32) {
+	if gp <= 0 || !serverChatEnabled() || socialHubInstance == nil {
+		return
+	}
+	if peer := socialHubInstance.peerFor(socialID(pid)); peer != nil {
+		serverReplyTo(peer, contractGPLine(gp))
+	}
 }
 
 // buildMmogContractRefreshPush is the in-session update after a match or a
@@ -648,7 +738,7 @@ func buildMmogContractRefreshPush(pid string) []byte {
 	var b []byte
 	var stack []int
 	b = protocol.AppendStringField(b, "RT", "YA_ContractRefresh")
-	b, _ = appendContractEntries(b, stack, "Contracts", currentContracts(pid, time.Now()).entries)
+	b, _ = appendContractEntries(b, stack, "Contracts", clientContracts(pid, time.Now()).entries)
 	return b
 }
 

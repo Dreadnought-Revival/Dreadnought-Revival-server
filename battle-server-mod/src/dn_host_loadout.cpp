@@ -1601,9 +1601,36 @@ struct KillLog {
   void *pri;
   int n;
   uint8_t victim[KILL_LOG_MAX], killer[KILL_LOG_MAX];
+  uint8_t lastClass; // the last ship this player was seen in, see NoteShipClass
 };
 static KillLog g_killLogs[64] = {};
 static SRWLOCK g_killLogLock = SRWLOCK_INIT;
+
+// The player's slot, or a free one claimed for him. g_killLogLock held.
+static KillLog *KillSlot(void *pri) {
+  KillLog *slot = nullptr;
+  for (auto &k : g_killLogs) {
+    if (k.pri == pri) { slot = &k; break; }
+    if (!slot && !k.pri) slot = &k;
+  }
+  if (slot)
+    slot->pri = pri;
+  return slot;
+}
+
+// A kill can be credited while the killer has no ship (he died first, and his
+// damage or a late shot still counts), and class 0 matches no "with a ..."
+// contract. The ship that did it is the last one he flew: noted when it is
+// destroyed (every death passes through a Killed hook) and by the once-a-second
+// ship sample (ClassTimeTick).
+static void NoteShipClass(void *pri, uint8_t cls) {
+  if (!pri || cls == 0)
+    return;
+  AcquireSRWLockExclusive(&g_killLogLock);
+  if (KillLog *slot = KillSlot(pri))
+    slot->lastClass = cls;
+  ReleaseSRWLockExclusive(&g_killLogLock);
+}
 
 static bool SwitchOn(const char *envName, const char *markerFile);
 
@@ -1652,18 +1679,11 @@ static void RecordKill(void *killerCtrl, uint8_t victimClass) {
   if (!pri)
     return;
   AcquireSRWLockExclusive(&g_killLogLock);
-  KillLog *slot = nullptr;
-  for (auto &k : g_killLogs) {
-    if (k.pri == pri) { slot = &k; break; }
-    if (!slot && !k.pri) slot = &k;
-  }
-  if (slot) {
-    slot->pri = pri;
-    if (slot->n < KILL_LOG_MAX) {
-      slot->victim[slot->n] = victimClass;
-      slot->killer[slot->n] = killerClass;
-      slot->n++;
-    }
+  KillLog *slot = KillSlot(pri);
+  if (slot && slot->n < KILL_LOG_MAX) {
+    slot->victim[slot->n] = victimClass;
+    slot->killer[slot->n] = killerClass ? killerClass : slot->lastClass;
+    slot->n++;
   }
   ReleaseSRWLockExclusive(&g_killLogLock);
 }
@@ -1812,6 +1832,30 @@ static void OnCaptainKill(void *pri) {
   RecordKill(ctrl, (uint8_t)g_killedShipClass);
 }
 
+// The class of the ship being destroyed, read before the original Killed runs
+// (it may destroy the pawn); -1 when this is no kill (no killer, or himself).
+// Also notes it as the victim's last ship (see NoteShipClass).
+static int KilledShipClass(void *killer, void *victimCtrl, void *victimPawn) {
+  uint8_t *pawn = (uint8_t *)victimPawn, *vc = (uint8_t *)victimCtrl;
+  if (!pawn || !IsReadable(pawn + OFF_PAWN_SHIP_CLASS, 1))
+    return -1;
+  if (vc && IsReadable(vc + OFF_PC_PLAYER_STATE, 8))
+    NoteShipClass(*(void **)(vc + OFF_PC_PLAYER_STATE), pawn[OFF_PAWN_SHIP_CLASS]);
+  return killer && killer != victimCtrl ? pawn[OFF_PAWN_SHIP_CLASS] : -1;
+}
+
+// The final blow, unless its CaptainKill event has recorded it already.
+static void RecordFinalBlow(void *killer, int victimClass) {
+  uint8_t *kc = (uint8_t *)killer;
+  if (!IsReadable(kc + OFF_PC_PLAYER_STATE, 8) || !KillAlreadyRecorded(*(void **)(kc + OFF_PC_PLAYER_STATE)))
+    RecordKill(killer, (uint8_t)victimClass);
+}
+
+// Set while the TDM Killed (0x375F30) runs its original, which calls the
+// Multiplayer Killed (0x375850, call at 0x375FA4): that hook must then leave
+// the recording to HookTdmKilled.
+static int g_inTdmKilled = 0;
+
 static void __fastcall HookTdmKilled(void *gameMode, void *killer, void *victimCtrl,
                                      void *victimPawn, void *damageType) {
   uint8_t *gm = (uint8_t *)gameMode;
@@ -1872,10 +1916,7 @@ static void __fastcall HookTdmKilled(void *gameMode, void *killer, void *victimC
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
   }
-  int victimClass = -1;
-  if (killer && killer != victimCtrl && victimPawn &&
-      IsReadable((uint8_t *)victimPawn + OFF_PAWN_SHIP_CLASS, 1))
-    victimClass = ((uint8_t *)victimPawn)[OFF_PAWN_SHIP_CLASS];
+  int victimClass = KilledShipClass(killer, victimCtrl, victimPawn);
   // Onslaught: a kill before the match has started (GameState +0x569 still 0)
   // scores nothing. The original Killed (0x375F30) checks only +0x56A (match
   // over), so it would count it.
@@ -1905,7 +1946,9 @@ static void __fastcall HookTdmKilled(void *gameMode, void *killer, void *victimC
   }
   g_killedShipClass = victimClass;
   g_killRecorded = 0;
+  ++g_inTdmKilled;
   g_origTdmKilled(gameMode, killer, victimCtrl, victimPawn, damageType);
+  --g_inTdmKilled;
   g_killedShipClass = -1;
   if (tdmGS && limit > 0 && limit < ONS_KILL_LIMIT_OFF) {
     __try {
@@ -1920,10 +1963,7 @@ static void __fastcall HookTdmKilled(void *gameMode, void *killer, void *victimC
   }
   if (victimClass >= 0) {
     __try {
-      // The final blow, unless its CaptainKill event has recorded it already.
-      uint8_t *kc = (uint8_t *)killer;
-      if (!IsReadable(kc + OFF_PC_PLAYER_STATE, 8) || !KillAlreadyRecorded(*(void **)(kc + OFF_PC_PLAYER_STATE)))
-        RecordKill(killer, (uint8_t)victimClass);
+      RecordFinalBlow(killer, victimClass);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
   }
@@ -7200,8 +7240,10 @@ static void ClassTimeTick(uint8_t *gm) {
           !*(void **)(pc + OFF_PC_NETCONNECTION) || !IsReadable(pc + OFF_CONTROLLER_PAWN, 8))
         continue;
       uint8_t *pawn = *(uint8_t **)(pc + OFF_CONTROLLER_PAWN);
-      if (pawn && IsReadable(pawn + OFF_PAWN_SHIP_CLASS, 1))
+      if (pawn && IsReadable(pawn + OFF_PAWN_SHIP_CLASS, 1)) {
         AddClassTime(pri, pawn[OFF_PAWN_SHIP_CLASS], elapsed);
+        NoteShipClass(pri, pawn[OFF_PAWN_SHIP_CLASS]);
+      }
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
   }
@@ -9388,11 +9430,22 @@ static void HavocScorePickup(uint8_t *gm, int xp) {
     scored += HavocScoreEvent(gm, *(uint8_t **)(pcs[i] + OFF_PC_PLAYER_STATE), event);
   Logf("havoc: pickup of %d XP -> scoring event %d for %d of %d player(s)", xp, event, scored, npc);
 }
-// Killed for the PvE modes: Havoc's vtable slot (+0x860) is a jump to
-// AYGameMode_Multiplayer::Killed 0x375850. Hooked on Havoc hosts only.
+// AYGameMode_Multiplayer::Killed 0x375850, hooked once for every host. The
+// PvE modes (PVE / Escort / Destroy, vtable 0x2E99D88; Horde, 0x2E9B108) hold
+// it too and are left as they were: only the capture-points family records.
+//   - Conquest: YGameMode_Territory's vtable (0x2EA06D8, written by its ctor
+//     0x3627F0; the capture-points parent's 0x2E96BD0 too) holds 0x375850
+//     itself at Killed's slot +0x860, so HookTdmKilled never ran and no
+//     Conquest kill ever counted for a contract (0 of 86 host logs). Recorded
+//     here, by the same rules; nothing else about the kill is touched.
+//   - TDM family: 0x375F30 calls it (at 0x375FA4) and records itself
+//     (g_inTdmKilled).
+//   - Havoc: its slot is a jump here. Scored below; its kills are PvE and
+//     still do not count for contracts.
 #define RVA_MULTIPLAYER_KILLED 0x375850
-static tTdmKilled g_origHavocKilled = nullptr;
-static void __fastcall HookHavocKilled(void *gm, void *killer, void *victimCtrl, void *victimPawn, void *damageType) {
+static tTdmKilled g_origMultiplayerKilled = nullptr;
+static bool HostIsHavoc();
+static void HavocScoreKill(void *gm, void *killer, void *victimCtrl, void *victimPawn) {
   __try {
     if (killer && killer != victimCtrl && victimPawn && IsReadable(killer, OFF_PC_PLAYER_STATE + 8) &&
         ClassChainContains((UObjectMin *)killer, "PlayerController") &&
@@ -9406,7 +9459,41 @@ static void __fastcall HookHavocKilled(void *gm, void *killer, void *victimCtrl,
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     Logf("havoc: EXCEPTION scoring a kill");
   }
-  g_origHavocKilled(gm, killer, victimCtrl, victimPawn, damageType);
+}
+static void __fastcall HookMultiplayerKilled(void *gm, void *killer, void *victimCtrl, void *victimPawn,
+                                             void *damageType) {
+  bool havoc = HostIsHavoc();
+  if (havoc)
+    HavocScoreKill(gm, killer, victimCtrl, victimPawn);
+  bool record = false;
+  __try {
+    record = !havoc && !g_inTdmKilled && ClassChainContains((UObjectMin *)gm, "YGameMode_CapturePoints");
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+  if (!record) {
+    g_origMultiplayerKilled(gm, killer, victimCtrl, victimPawn, damageType);
+    return;
+  }
+  int victimClass = -1;
+  __try {
+    victimClass = KilledShipClass(killer, victimCtrl, victimPawn);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+  g_killedShipClass = victimClass; // for OnCaptainKill: the scorer runs inside
+  g_killRecorded = 0;
+  g_origMultiplayerKilled(gm, killer, victimCtrl, victimPawn, damageType);
+  g_killedShipClass = -1;
+  if (victimClass < 0)
+    return;
+  __try {
+    RecordFinalBlow(killer, victimClass);
+    static int s_logged = 0;
+    if (s_logged++ < 40)
+      Logf("kills: class %d ship destroyed (Multiplayer Killed) -- final blow %p, %d CaptainKill credit(s)", victimClass,
+           killer, g_killRecorded);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("kills: EXCEPTION recording a kill");
+  }
 }
 static void HavocTellHordeManager(uint8_t *gs, void *pawn, int npcId); // after CallNamed
 static void HavocOnEnemyKilled(uint8_t *gm) {
@@ -15215,6 +15302,8 @@ static DWORD WINAPI Startup(LPVOID) {
                         (void *)&HookExecAddFeat, (void **)&g_origExecAddFeat);
   else if (HostIsPodTDM())
     Logf("ceres: buffs outlive their collector (dn_host_no_ceres_buff_end.txt / DN_HOST_NO_CERES_BUFF_END=1)");
+  InstallSwitchedHook("conquest kill record + havoc kill score (Multiplayer Killed)", RVA_MULTIPLAYER_KILLED,
+                      (void *)&HookMultiplayerKilled, (void **)&g_origMultiplayerKilled);
   // These modes ride on the same two hooks; each acts only on its own mode.
   InstallSwitchedHook("onslaught points + te ships lost (TDM Killed)", RVA_TDM_KILLED,
                       (void *)&HookTdmKilled, (void **)&g_origTdmKilled);
@@ -15242,8 +15331,6 @@ static DWORD WINAPI Startup(LPVOID) {
 
   if (HostIsHavoc()) {
     g_featsHavoc = true;
-    InstallSwitchedHook("havoc kill score (AYGameMode_Multiplayer::Killed)", RVA_MULTIPLAYER_KILLED,
-                        (void *)&HookHavocKilled, (void **)&g_origHavocKilled);
     InstallSwitchedHook("havoc director (compiled-out native exec thunk)", RVA_EMPTY_EXEC_THUNK,
                         (void *)&HookEmptyExecThunk, (void **)&g_origEmptyExecThunk);
     InstallSwitchedHook("havoc enemy list + wave xp (compiled-out int-parm exec thunk)", RVA_INT_PARM_EXEC_THUNK,
