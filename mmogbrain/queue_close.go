@@ -64,10 +64,19 @@ func closeQueue(message string) int {
 		return 0
 	}
 	var pids []string
-	if rows, err := database.Query(`SELECT DISTINCT user_id FROM queue_entries WHERE status='waiting'`); err == nil {
+	parties := map[string]bool{}
+	if rows, err := database.Query(`SELECT user_id, party_id FROM queue_entries WHERE status='waiting'`); err == nil {
+		seen := map[string]bool{}
 		for rows.Next() {
-			var pid string
-			if rows.Scan(&pid) == nil {
+			var pid, party string
+			if rows.Scan(&pid, &party) != nil {
+				continue
+			}
+			if party != "" {
+				parties[party] = true
+			}
+			if !seen[pid] {
+				seen[pid] = true
 				pids = append(pids, pid)
 			}
 		}
@@ -76,6 +85,7 @@ func closeQueue(message string) int {
 	if _, err := database.Exec(`DELETE FROM queue_entries WHERE status='waiting'`); err != nil {
 		logrus.WithError(err).Warn("queue closed: could not empty the queue")
 	}
+	squadHubInstance.searchesClosed(parties)
 	for _, pid := range pids {
 		tellQueueClosed(pid, true)
 	}

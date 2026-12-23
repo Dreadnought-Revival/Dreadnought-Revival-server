@@ -453,35 +453,46 @@ func buildMmogLeaveMatchmakingPayload(requestName string, playerPID string) []by
 			}
 			_ = rows.Close()
 		}
-		// Drop any slot they hold in a live match, or currentMmogMatchmakingStatus
-		// keeps reporting "matched" and re-pushes them at a battle server they
-		// just cancelled out of. A match left with no slots is over.
-		if _, err := database.Exec(`DELETE FROM match_slots WHERE user_id=?`, pid); err != nil {
+		if err := releaseMatchSlots(database, pid, theirs); err != nil {
 			return buildMmogMatchmakingErrorPayload(requestName, 2, "invalid_player", "queue leave failed")
 		}
-		// The matches this leaves empty, and their battle servers: ending the
-		// match row alone left the host running with nobody coming -- a
-		// player who cancelled right after a match formed and queued again
-		// was seen with two hosts (operator, 2026-10-01). Read before the
-		// update, and outside any open rows (single connection).
-		var emptied []string
-		for _, matchID := range theirs {
-			var instanceID string
-			if err := database.QueryRow(`SELECT COALESCE(instance_id,'') FROM matches
-				WHERE id=? AND status='active' AND id NOT IN (SELECT match_id FROM match_slots)`, matchID).Scan(&instanceID); err != nil {
-				continue // still has players, already over, or gone
-			}
-			if _, err := database.Exec(`UPDATE matches SET status='ended', ended_at=? WHERE id=? AND status='active'`,
-				time.Now().UTC().Format(time.RFC3339), matchID); err != nil {
-				return buildMmogMatchmakingErrorPayload(requestName, 2, "invalid_player", "queue leave failed")
-			}
-			if instanceID != "" {
-				emptied = append(emptied, instanceID)
-			}
-		}
-		stopEmptiedBattleServers(emptied, pid)
 	}
 	return buildMmogMatchmakingPayload(requestName, mmogMatchmakingStatus{state: "left"})
+}
+
+// releaseMatchSlots drops pid's slots in the given matches, ends a match left
+// with no slot and stops its battle server.
+func releaseMatchSlots(database *sql.DB, pid string, matchIDs []string) error {
+	// Drop any slot they hold in a live match, or currentMmogMatchmakingStatus
+	// keeps reporting "matched" and re-pushes them at a battle server they
+	// just cancelled out of. A match left with no slots is over.
+	for _, matchID := range matchIDs {
+		if _, err := database.Exec(`DELETE FROM match_slots WHERE user_id=? AND match_id=?`, pid, matchID); err != nil {
+			return err
+		}
+	}
+	// The matches this leaves empty, and their battle servers: ending the
+	// match row alone left the host running with nobody coming -- a
+	// player who cancelled right after a match formed and queued again
+	// was seen with two hosts (operator, 2026-10-01). Read before the
+	// update, and outside any open rows (single connection).
+	var emptied []string
+	for _, matchID := range matchIDs {
+		var instanceID string
+		if err := database.QueryRow(`SELECT COALESCE(instance_id,'') FROM matches
+			WHERE id=? AND status='active' AND id NOT IN (SELECT match_id FROM match_slots)`, matchID).Scan(&instanceID); err != nil {
+			continue // still has players, already over, or gone
+		}
+		if _, err := database.Exec(`UPDATE matches SET status='ended', ended_at=? WHERE id=? AND status='active'`,
+			time.Now().UTC().Format(time.RFC3339), matchID); err != nil {
+			return err
+		}
+		if instanceID != "" {
+			emptied = append(emptied, instanceID)
+		}
+	}
+	stopEmptiedBattleServers(emptied, pid)
+	return nil
 }
 
 // activeMatchmaker is the running matchmaker (set in main); nil in tests.

@@ -107,6 +107,11 @@ func buildMmogRequestResponsePayload(requestName string, playerPID string, paylo
 	case "YA_SquadEnterMatchmaking":
 		return squadHubInstance.enterSquadMatchmaking(playerPID, payload) // squad_matchmaking.go
 	case "YA_LeaveMatchmaking":
+		// The routine leave after a match only ends that match
+		// (squad_matchmaking.go).
+		if old := squadHubInstance.postMatchSlots(playerPID); len(old) > 0 {
+			return squadHubInstance.leaveAfterMatch(requestName, playerPID, old)
+		}
 		// A squad member leaving the queue takes the whole squad out.
 		squadHubInstance.cancelSquadMatchmaking(playerPID)
 		return buildMmogLeaveMatchmakingPayload(requestName, playerPID)

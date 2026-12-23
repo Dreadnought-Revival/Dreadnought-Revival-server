@@ -49,6 +49,9 @@ func fakeRestart(t *testing.T, running *atomic.Int32, helperErr error) (launched
 // The restart waits while matches run (holding new ones back), then starts
 // the helper and stops mmogbrain; a cancel releases the hold.
 func TestAdminSafeRestart(t *testing.T) {
+	// A restart that goes through leaves the queue closed (the process exits);
+	// in the test binary it has to be opened again for the tests after it.
+	t.Cleanup(openQueue)
 	database := useTempMmogPlayerStateDB(t)
 	hub := socialTestHub(t)
 	saved := socialHubInstance

@@ -56,6 +56,10 @@ type squad struct {
 	gameMode  string
 	state     int // GUESS: 0 idle (EYMatchMakingState squad values untraced)
 	fleetType int
+	// searchFrom is when the squad's last search began, in the database's
+	// datetime('now') form. It outlives the search: a match slot older than
+	// it is from a match the member had before (squad_matchmaking.go).
+	searchFrom string
 }
 
 type squadInvite struct {
@@ -280,6 +284,15 @@ func (h *squadHub) accept(target, rawInviter string) []byte {
 			h.invites[invitee] = kept
 		}
 	}
+	// Accepting while the squad searches: the newcomer has no queue entry, so
+	// the match formed without them (4 of 793 squad searches, 2026-12-16..22).
+	// GUESS: the original's rule is not known; the search stops and the
+	// leader starts it again with everyone in. A match already formed (no
+	// waiting entry left) is left alone.
+	stopped := sq.state == 1 && partyWaiting(sq.id)
+	if stopped {
+		h.dequeueLocked(sq, target)
+	}
 	sq.members = append(sq.members, target)
 	h.bySquad[target] = sq.id
 	record := *sq
@@ -293,6 +306,9 @@ func (h *squadHub) accept(target, rawInviter string) []byte {
 	h.push(target, buildSquadJoinedPayload(&record))
 	for _, m := range record.members {
 		if m != target {
+			if stopped {
+				h.push(m, buildMmogLeftQueuePayload(m))
+			}
 			h.push(m, buildSquadInfoPayload(&record))
 		}
 	}
@@ -314,7 +330,7 @@ func (h *squadHub) leave(pid string) string {
 	}
 	searching := sq.state == 1
 	if searching {
-		h.dequeueLocked(sq)
+		h.dequeueLocked(sq, pid)
 	}
 	delete(h.bySquad, pid)
 	kept := sq.members[:0]

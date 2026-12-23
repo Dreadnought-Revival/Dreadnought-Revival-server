@@ -30,6 +30,8 @@ package main
 // ships.
 
 import (
+	"time"
+
 	"github.com/Dreadnought-Revival/Dreadnought-Revival-server/mmogbrain/matchmaker"
 	"github.com/Dreadnought-Revival/Dreadnought-Revival-server/mmogbrain/protocol"
 	"github.com/google/uuid"
@@ -87,6 +89,12 @@ func (h *squadHub) enterSquadMatchmaking(playerPID string, payload []byte) []byt
 		return buildSquadEnterMatchmakingReply("invalid_gametype")
 	}
 	gameMode = matchmaker.NormalizeGameMode(gameMode)
+	// Closed for an update (queue_close.go), as for a solo queue. GUESS: the
+	// result string; the client logs one it does not know.
+	if closed, _ := queueClosedState(); closed {
+		tellQueueClosed(pid, false)
+		return buildSquadEnterMatchmakingReply("queue_closed")
+	}
 	database := currentMmogPlayerStateDB()
 	// The squad queues with its leader's /pvp-only or /pvp choice
 	// (queue_prefs.go; operator 2026-11-25).
@@ -145,6 +153,9 @@ func (h *squadHub) enterSquadMatchmaking(playerPID string, payload []byte) []byt
 			return buildSquadEnterMatchmakingReply("squad_not_in_waiting_state")
 		}
 	}
+	// Set before the entries are written: every slot of this search is as
+	// new as this or newer.
+	sq.searchFrom = time.Now().UTC().Format(time.DateTime)
 	if database != nil {
 		for _, m := range members {
 			_, _ = database.Exec(`DELETE FROM queue_entries WHERE user_id=? AND status='waiting'`, m)
@@ -174,6 +185,119 @@ func (h *squadHub) enterSquadMatchmaking(playerPID string, payload []byte) []byt
 	return buildSquadEnterMatchmakingReply("ok")
 }
 
+// Every client sends YA_LeaveMatchmaking when it is back in the hangar after a
+// match (p50 37 s after its result, p99 234 s), with the same empty body as a
+// cancel. A leader who queues again before a slower member's has arrived had
+// that routine message read as the member cancelling. In the logs of
+// 2026-12-16..22 a squad queued ahead of a member's 16 times: 8 searches were
+// cancelled "by" that member, and in 6 the match had formed first and the
+// message threw one or two members out of it (the slot delete took every
+// slot), so the squad played apart.
+//
+// What tells them apart is the slot: the routine message still holds one from
+// a match older than the squad's search. A player who really presses cancel
+// is in the hangar searching, so their old slot is long gone.
+
+// postMatchSlots is the matches pid still holds a slot in from before their
+// squad's last search; a YA_LeaveMatchmaking from them ends those and no more.
+func (h *squadHub) postMatchSlots(playerPID string) []string {
+	pid := normalizedPlayerStatePID(playerPID)
+	h.mu.Lock()
+	from := ""
+	if sq := h.squadOf(squadPID(pid)); sq != nil {
+		from = sq.searchFrom
+	}
+	h.mu.Unlock()
+	database := currentMmogPlayerStateDB()
+	if from == "" || database == nil {
+		return nil
+	}
+	rows, err := database.Query(`SELECT match_id FROM match_slots WHERE user_id=? AND datetime(joined_at) < datetime(?)`, pid, from)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// leaveAfterMatch handles a squad member's post-match YA_LeaveMatchmaking:
+// only the finished match's slot goes; the squad's search, this member's
+// queue entry and a new match's slot stay.
+func (h *squadHub) leaveAfterMatch(requestName, playerPID string, old []string) []byte {
+	pid := normalizedPlayerStatePID(playerPID)
+	if database := currentMmogPlayerStateDB(); database != nil {
+		if err := releaseMatchSlots(database, pid, old); err != nil {
+			return buildMmogMatchmakingErrorPayload(requestName, 2, "invalid_player", "queue leave failed")
+		}
+	}
+	h.mu.Lock()
+	var record *squad
+	if sq := h.squadOf(squadPID(pid)); sq != nil && sq.state == 1 {
+		r := *sq
+		r.members = append([]string(nil), sq.members...)
+		record = &r
+	}
+	h.mu.Unlock()
+	// The YA_LeftQueue that answers every leave puts this client back to idle
+	// while its squad still searches. The client acts on a CHANGE of State, so
+	// 0 then 1 shows it the search again. GUESS: not seen in a client.
+	if record != nil {
+		idle := *record
+		idle.state = 0
+		h.push(squadPID(pid), buildSquadInfoPayload(&idle))
+		h.push(squadPID(pid), buildSquadInfoPayload(record))
+	}
+	logrus.WithFields(logrus.Fields{"player": pid, "matches": len(old), "squad_searching": record != nil}).
+		Info("squad: post-match queue leave, the squad's search goes on")
+	return buildMmogMatchmakingPayload(requestName, mmogMatchmakingStatus{state: "left"})
+}
+
+// partyWaiting reports whether a squad still has players waiting in the queue
+// (not yet placed in a match).
+func partyWaiting(squadID string) bool {
+	database := currentMmogPlayerStateDB()
+	if database == nil {
+		return false
+	}
+	var n int
+	_ = database.QueryRow(`SELECT COUNT(*) FROM queue_entries WHERE party_id=? AND status='waiting'`, squadID).Scan(&n)
+	return n > 0
+}
+
+// searchesClosed sets the named squads idle when the queue is closed under
+// them (queue_close.go removes their entries). Without it they stayed
+// "searching" and every later queue was refused squad_not_in_waiting_state.
+func (h *squadHub) searchesClosed(squadIDs map[string]bool) {
+	h.mu.Lock()
+	var records []squad
+	for id := range squadIDs {
+		sq := h.squads[id]
+		if sq == nil || sq.state != 1 {
+			continue
+		}
+		sq.state = 0
+		for _, m := range sq.members {
+			h.armed[m] = false
+		}
+		r := *sq
+		r.members = append([]string(nil), sq.members...)
+		records = append(records, r)
+	}
+	h.mu.Unlock()
+	for _, r := range records {
+		for _, m := range r.members {
+			h.push(m, buildSquadInfoPayload(&r))
+		}
+	}
+}
+
 // cancelSquadMatchmaking dequeues pid's whole squad if it is searching, and
 // tells every member who cancelled. Reports whether it did.
 func (h *squadHub) cancelSquadMatchmaking(playerPID string) bool {
@@ -184,7 +308,7 @@ func (h *squadHub) cancelSquadMatchmaking(playerPID string) bool {
 		h.mu.Unlock()
 		return false
 	}
-	record := h.dequeueLocked(sq)
+	record := h.dequeueLocked(sq, pid)
 	h.mu.Unlock()
 	for _, m := range record.members {
 		h.push(m, buildSquadInfoPayloadCancelled(&record, pid))
@@ -195,9 +319,34 @@ func (h *squadHub) cancelSquadMatchmaking(playerPID string) bool {
 
 // dequeueLocked removes a searching squad's queue entries and disarms its
 // members. h.mu must be held. Returns a copy of the squad, now idle.
-func (h *squadHub) dequeueLocked(sq *squad) squad {
+//
+// A match may have formed for the search already (State is still 1 until the
+// first member is told of it). The others' slots in it go too: they are told
+// the search stopped, and a slot left behind sent such a member into that
+// match on the squad's next search (2026-12-18 02:02). except is the player
+// cancelling or going, whose own slots their request (or reconnect) handles.
+func (h *squadHub) dequeueLocked(sq *squad, except string) squad {
 	if database := currentMmogPlayerStateDB(); database != nil {
 		_, _ = database.Exec(`DELETE FROM queue_entries WHERE party_id=?`, sq.id)
+		for _, m := range sq.members {
+			if m == except || sq.searchFrom == "" {
+				continue
+			}
+			var ids []string
+			if rows, err := database.Query(`SELECT match_id FROM match_slots WHERE user_id=? AND datetime(joined_at) >= datetime(?)`,
+				m, sq.searchFrom); err == nil {
+				for rows.Next() {
+					var id string
+					if rows.Scan(&id) == nil {
+						ids = append(ids, id)
+					}
+				}
+				_ = rows.Close()
+			}
+			if err := releaseMatchSlots(database, m, ids); err != nil {
+				logrus.WithError(err).WithField("player", m).Warn("squad: could not release the match slot of a cancelled search")
+			}
+		}
 	}
 	sq.state = 0
 	for _, m := range sq.members {

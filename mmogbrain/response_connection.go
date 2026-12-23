@@ -569,7 +569,9 @@ func processMmogAppFrames(log *logrus.Logger, conn net.Conn, remote string, fram
 				// so never travels again.
 				state.connectPushed = false
 			}
-			if requestName == "YA_LeaveMatchmaking" {
+			// Not for a squad member's post-match leave: their connection
+			// keeps watching for the squad's next match (squad_matchmaking.go).
+			if requestName == "YA_LeaveMatchmaking" && len(squadHubInstance.postMatchSlots(state.playerPID)) == 0 {
 				state.queuedForMatch = false
 				state.serverStartingPushed = false
 				state.connectPushed = false
