@@ -4014,12 +4014,44 @@ static void PrepareConquestStarts(int *hidden, int *ours) {
 
 static bool IsTeamEliminationMode(void *gm);
 static const char *PrepareTeStarts(void *ctrl, int *hidden, int *ours); // Team Elimination section
-static void *TePickStart(void *gm, void *ctrl, int *cands, int *inUse, int *nearShip);
+static void *TePickStart(void *gm, void *ctrl, int *cands, int *inUse, int *nearShip, bool teOnly);
+
+// A joining controller, from its team option (HookSetTeamFromName) until the
+// chooser's first call for it: that call is AGameMode::Login's, and a null
+// there refuses the join ("Failed to find PlayerStart" on the client, back to
+// the hangar). Seen 2026-12-22 in three TDM host logs: "team option: ...
+// TEAM=2", "No Available PlayerStart Found!", "Join failure". GUESS: every
+// start of the team was blocked by ships at that moment (the chooser's own
+// skip rules, 0x36C1A0); a respawn just asks again a second later.
+static void *g_joiningController = nullptr;
+
+static void *JoinFallbackStart(void *gm, void *ctrl) {
+  void *start = nullptr;
+  int cands = 0, inUse = 0, nearShip = 0;
+  __try {
+    start = TePickStart(gm, ctrl, &cands, &inUse, &nearShip, false);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("join spawns: EXCEPTION picking a start");
+  }
+  static int s_lines = 0;
+  if (s_lines < 16) {
+    ++s_lines;
+    Logf("join spawns: the game's chooser had no start for joining controller %p -- %s %p (%d candidate(s), "
+         "%d in use, %d with a ship within the block radius)",
+         ctrl, start ? "picked the one farthest from every ship" : "none to give", start, cands, inUse, nearShip);
+  }
+  return start;
+}
 
 static void *__fastcall HookChoosePlayerStart(void *gm, void *ctrl) {
   bool ter = IsTerritoryMode(gm), te = !ter && IsTeamEliminationMode(gm);
-  if (!ter && !te)
-    return g_origChoosePlayerStart(gm, ctrl);
+  bool login = ctrl && ctrl == g_joiningController;
+  if (login)
+    g_joiningController = nullptr;
+  if (!ter && !te) {
+    void *s = g_origChoosePlayerStart(gm, ctrl);
+    return (!s && login) ? JoinFallbackStart(gm, ctrl) : s;
+  }
   int hidden = 0, ours = 0;
   const char *rule = "ALL/TER";
   __try {
@@ -4035,7 +4067,7 @@ static void *__fastcall HookChoosePlayerStart(void *gm, void *ctrl) {
   int cands = -1, inUse = 0, nearShip = 0;
   if (!start && te) {
     __try {
-      start = TePickStart(gm, ctrl, &cands, &inUse, &nearShip);
+      start = TePickStart(gm, ctrl, &cands, &inUse, &nearShip, true);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
       Logf("te spawns: EXCEPTION picking a start");
     }
@@ -4070,6 +4102,8 @@ static void *__fastcall HookChoosePlayerStart(void *gm, void *ctrl) {
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
   }
+  if (!start && login)
+    start = JoinFallbackStart(gm, ctrl);
   return start;
 }
 
@@ -6869,6 +6903,7 @@ static void __fastcall HookSetTeamFromName(void *gm, void *pc, FStringMin *name)
     want = 0;
   }
   g_origSetTeamFromName(gm, pc, use);
+  g_joiningController = pc;
   __try {
     uint8_t *c = (uint8_t *)pc;
     uint8_t *pri = (c && IsReadable(c + OFF_PC_PLAYER_STATE, 8)) ? *(uint8_t **)(c + OFF_PC_PLAYER_STATE) : nullptr;
@@ -10977,7 +11012,9 @@ static const char *PrepareTeStarts(void *ctrl, int *hidden, int *ours) {
 #define OFF_PS_IN_USE 0x440
 #define OFF_PS_BLOCK_RADIUS 0x41C
 #define YGMF_IGNORED_TEAM 4 // the chooser skips starts with m_team 4
-static void *TePickStart(void *gm, void *ctrl, int *cands, int *inUse, int *nearShip) {
+// teOnly: Team Elimination's own starts. Otherwise what the game's chooser
+// admits for a multiplayer mode (anything but a Conquest start).
+static void *TePickStart(void *gm, void *ctrl, int *cands, int *inUse, int *nearShip, bool teOnly) {
   *cands = *inUse = *nearShip = 0;
   int team = (int)*(uint32_t *)((uint8_t *)gm + OFF_GM_SPAWN_TEAM);
   if (!team && ctrl && IsReadable((uint8_t *)ctrl + 0xC30, 1))
@@ -11010,7 +11047,8 @@ static void *TePickStart(void *gm, void *ctrl, int *cands, int *inUse, int *near
     int t = ps[OFF_PS_TEAM];
     // TE starts only: the rule's YGMF_ALL starts include the orbit starts
     // (Orbit_YPlayerStart_T1/T2, smoke 2026-11-02), which are not in the arena.
-    if (ps[OFF_PS_GAME_MODE] != YGMF_TE || !ps[OFF_PS_ACTIVE] || ps[OFF_PS_ONLY_JETS] || t == YGMF_IGNORED_TEAM ||
+    uint8_t mode = ps[OFF_PS_GAME_MODE];
+    if ((teOnly ? mode != YGMF_TE : mode == YGMF_TER) || !ps[OFF_PS_ACTIVE] || ps[OFF_PS_ONLY_JETS] || t == YGMF_IGNORED_TEAM ||
         (t && t != team))
       continue;
     float at[3];
@@ -11671,7 +11709,7 @@ static void TeRoundsTick(uint8_t *gm) {
           for (int t = 1; t <= 2; ++t) {
             *(uint32_t *)(gm + OFF_GM_SPAWN_TEAM) = (uint32_t)t;
             int c = 0, u = 0, s = 0;
-            uint8_t *ps = (uint8_t *)TePickStart(gm, nullptr, &c, &u, &s);
+            uint8_t *ps = (uint8_t *)TePickStart(gm, nullptr, &c, &u, &s, true);
             Logf("te: SMOKE -- own pick for team %d: %s (%d candidates, %d in use, %d ship-blocked; radius %.0f)", t,
                  ps ? NameText(((UObjectMin *)ps)->Name) : "none", c, u, s,
                  ps ? *(float *)(ps + OFF_PS_BLOCK_RADIUS) : -1.f);

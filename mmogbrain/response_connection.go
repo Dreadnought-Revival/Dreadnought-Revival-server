@@ -85,6 +85,11 @@ var deferTechTreeDisabled = os.Getenv("DN_NO_DEFER_TECHTREE") == "1"
 // mostly-idle goroutines/sockets one client can accumulate.
 const maxMmogConnIdleDuration = 15 * time.Minute
 
+// maxPreHandshakePings bounds the pings skipped on a connection that has not
+// finished its handshake: a minute's worth at the client's 5 s cadence, far
+// more than the one or two ever seen.
+const maxPreHandshakePings = 12
+
 func handleMmogConn(log *logrus.Logger, conn net.Conn) {
 	defer func() {
 		_ = conn.Close()
@@ -100,6 +105,7 @@ func handleMmogConn(log *logrus.Logger, conn net.Conn) {
 	var appEncoder *protocol.StreamCipher
 	var appPlainBuf []byte
 	var handshakeBuf []byte
+	preHandshakePings := 0
 	state := &mmogConnState{playerPID: defaultMmogPlayerPID}
 	// A logged-in connection is registered for squad pushes (squads.go) on its
 	// first push pass; dropping it leaves the squad.
@@ -148,6 +154,19 @@ func handleMmogConn(log *logrus.Logger, conn net.Conn) {
 					packet, remaining, ok := nextBufferedMmogPacket(handshakeBuf)
 					if !ok {
 						break
+					}
+					// The client's 5 s ping timer can fire on a new mmog
+					// connection before the handshake is done: a plaintext
+					// 0x0300 frame ahead of the hello, or between hello and
+					// digest. Closing the socket for it left the player at
+					// "Login failed" (client: Socket::Recv failed 10053;
+					// server: "unexpected packet before handshake/digest").
+					// Skip it; the next ping after the handshake is answered.
+					if isPreHandshakePing(packet) && preHandshakePings < maxPreHandshakePings {
+						preHandshakePings++
+						log.WithField("remote", remote).Info("mmog: ignored a ping sent before the handshake finished")
+						handshakeBuf = remaining
+						continue
 					}
 					switch handshakeStage {
 					case 0:
@@ -265,6 +284,13 @@ func handleMmogConn(log *logrus.Logger, conn net.Conn) {
 			return
 		}
 	}
+}
+
+// isPreHandshakePing reports whether a handshake-stage packet is the client's
+// application ping: 23 bytes, type 0x0300, one payload byte.
+func isPreHandshakePing(packet []byte) bool {
+	frames, rest := protocol.ParseAppFrames(packet)
+	return len(rest) == 0 && len(frames) == 1 && protocol.IsPingFrame(frames[0])
 }
 
 func nextBufferedMmogPacket(data []byte) ([]byte, []byte, bool) {
