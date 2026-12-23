@@ -908,6 +908,20 @@ error N%, reaction time N%, ability use N% (mmogbrain, mode "TDM")`, then
 `bot tuning: <class> -- aim base a -> b, ...` for the first 12 classes and
 `bot tuning: N controller classes tuned so far`.
 
+## Command ship name (Onslaught, on)
+
+Players read `VH_ONS_AITargetH_Paw` on the command ship's name plate. The label
+code (`0x57B5C0`) writes "COMMAND SHIP" only for a ship with an info actor
+(`YNPCReplicationInfo`) in the replicated `m_NPCState` (pawn `+0x658`), and
+falls back to the object name. The scene manager's own spawn (`0x2693A0`)
+creates that actor; the mod's spawn now does the same for command ships. Its
+team stays 0, as in the original, so it is no scoreboard row. Assault ships
+need none: their Blueprint sets `m_bIsCreep`, and `InitHud` (`0x57CD40`) gives a
+creep no name plate.
+
+Log: `onslaught names: command ship <ptr> got info actor <ptr>
+(YNPCReplicationInfo), ship class 29, team 0`.
+
 ## Onslaught ability slots (on; `dn_host_no_ons_ability_slots.txt` turns it off)
 
 After the possess fix the command ship still launched no jets and the assault

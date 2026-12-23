@@ -2375,9 +2375,9 @@ typedef void(__fastcall *tActorVoidFn)(void *actor);
 // YCSB_NONE (+0xA38), m_runBehaviourTree; then the ROUTE behaviour the
 // Blueprint itself asks for, through ReplaceNPCBehaviours (0x25FE80: stores
 // the behaviours, sets +0x780, NextBehaviour 0x28E340, register 0x254990).
-// NOT done (left for evidence): the scene manager also spawns an NPC
-// PlayerState, calls the level script's OnNPCSpawned (0x572220) and the game
-// mode's vtable +0x978.
+// The scene manager's NPC info actor: GiveNpcInfoActor below, command ships
+// only. NOT done (left for evidence): it also calls the level script's
+// OnNPCSpawned (0x572220) and the game mode's vtable +0x978.
 #define RVA_SCENE_ADD_NPC_SPAWN 0x23A280     // (sceneMgr, FYNPCSpawn*) -> id
 #define RVA_SCENE_REPLACE_NPC_BEHAVIOURS 0x25FE80 // (sceneMgr, id, TArray* by value, bool)
 #define RVA_FMEMORY_MALLOC 0xC06B70          // (size, align); GMalloc vtable +0x10
@@ -2537,6 +2537,56 @@ static int ResolveNpcFireAbilities(void *pawn, void *ctrl) {
   return found;
 }
 
+// The command ship's name. Players read "VH_ONS_AITargetH_Paw" on its name
+// plate (operator, 2026-12-22): the label function 0x57B5C0 writes "COMMAND
+// SHIP" for ship class 0x1D only while the pawn has an info actor in the
+// replicated m_NPCState (+0x658), else the pawn's object name. The scene
+// manager's NPC spawn creates that actor (0x2693A0, 0x26A234..0x26A328); ours
+// skipped it. This is that code: a YNPCReplicationInfo owned by the
+// controller, named after the controller's NPC name (FText +0x6A8), with the
+// pawn's loadout id (+0x934), loadout data (+0x8C8) and ship class (+0x940).
+// As there, its team (+0x668) stays 0: the scoreboard (0x44ABB0) and the team
+// counts (0x384F80) take teams 1 and 2 only.
+// The assault ship needs none: its Blueprint sets m_bIsCreep (+0x950), and
+// AYPawn::InitHud (0x57CD40) gives a creep no name plate.
+#define RVA_NPC_REPINFO_STATIC_CLASS 0x603600 // (package name) -> UClass*
+#define RVA_COPY_NPC_LOADOUT_DATA 0x237A70    // (dst, src), deep copy
+#define VT_PLAYERSTATE_SET_NAME_TEXT 0x5E8    // (this, const FText *)
+#define OFF_NPC_CTRL_NAME_TEXT 0x6A8
+#define OFF_NPC_PRI_LOADOUT_ID 0x4B0
+#define OFF_NPC_PRI_LOADOUT_DATA 0x4B8
+#define OFF_NPC_PRI_SHIP_CLASS 0x4C0
+#define OFF_NPC_PRI_TEAM 0x668
+#define OFF_PAWN_LOADOUT_ID 0x934
+#define OFF_PAWN_LOADOUT_DATA 0x8C8
+typedef void *(__fastcall *tNpcInfoClass)(const wchar_t *package);
+typedef void(__fastcall *tCopyLoadoutData)(void *dst, const void *src);
+typedef void(__fastcall *tSetNameText)(void *self, const void *text);
+static void GiveNpcInfoActor(void *world, uint8_t *pawn, uint8_t *ctrl) {
+  if (*(void **)(pawn + OFF_PAWN_HUD_PRI))
+    return;
+  alignas(16) uint8_t params[0x80] = {};
+  ((tSpawnParamsCtor)(g_base + RVA_SPAWN_PARAMS_CTOR))(params);
+  *(void **)(params + 0x10) = ctrl; // Owner
+  params[0x28] = 1;                 // SpawnCollisionHandlingOverride: AlwaysSpawn
+  *(uint32_t *)(params + 0x2C) |= 0x40; // RF_Transient
+  void *cls = ((tNpcInfoClass)(g_base + RVA_NPC_REPINFO_STATIC_CLASS))(L"/Script/DreadGame");
+  uint8_t *info =
+      (uint8_t *)((tSpawnActor)(g_base + RVA_WORLD_SPAWN_ACTOR))(world, cls, nullptr, nullptr, params);
+  if (!info) {
+    Logf("onslaught names: no info actor for %p, its spawn failed", pawn);
+    return;
+  }
+  ((tSetNameText)(*(void ***)info)[VT_PLAYERSTATE_SET_NAME_TEXT / 8])(info, ctrl + OFF_NPC_CTRL_NAME_TEXT);
+  *(int32_t *)(info + OFF_NPC_PRI_LOADOUT_ID) = *(int32_t *)(pawn + OFF_PAWN_LOADOUT_ID);
+  ((tCopyLoadoutData)(g_base + RVA_COPY_NPC_LOADOUT_DATA))(info + OFF_NPC_PRI_LOADOUT_DATA,
+                                                          pawn + OFF_PAWN_LOADOUT_DATA);
+  info[OFF_NPC_PRI_SHIP_CLASS] = pawn[OFF_PAWN_SHIP_CLASS];
+  *(void **)(pawn + OFF_PAWN_HUD_PRI) = info;
+  Logf("onslaught names: command ship %p got info actor %p (%s), ship class %u, team %u", pawn, info,
+       ObjClassName(info), pawn[OFF_PAWN_SHIP_CLASS], info[OFF_NPC_PRI_TEAM]);
+}
+
 static void *SpawnOnslaughtAIShip(uint8_t *gm, void *cls, void *at, int team, bool bigShip) {
   uint8_t *comp = *(uint8_t **)((uint8_t *)at + OFF_ACTOR_ROOT_COMPONENT);
   if (!comp)
@@ -2561,8 +2611,9 @@ static void *SpawnOnslaughtAIShip(uint8_t *gm, void *cls, void *at, int team, bo
   // picks AITargetH/M/L by the victim's class against the game mode's own
   // creep classes (+0xA78/+0xA80/+0xA88, +0xA68, +0xA58) -- only when the
   // victim's YPawn vtable +0x7E0 is true, and that is just the byte at
-  // +0x950 (0x57FD70). Fighters have it; the assault ship and command ship
-  // Blueprints do not, so destroying them scored nothing (operator,
+  // +0x950 (0x57FD70, m_bIsCreep). Fighters have it, and so does the assault
+  // ship's Blueprint (read from the cooked file 2026-12-22); the command
+  // ship's does not, so destroying one scored nothing (operator,
   // 2026-10-08) although the handler names their classes: the server that
   // spawned them set it.
   // NOT set here any more (2026-10-08): it is set only for the kill itself,
@@ -2646,6 +2697,13 @@ static void *SpawnOnslaughtAIShip(uint8_t *gm, void *cls, void *at, int team, bo
     int npcId = -1;
     if (isNpc && nav)
       npcId = RegisterOnslaughtNPC(pawn, ctrl, cls, nav, team);
+    if (isNpc && bigShip) {
+      __try {
+        GiveNpcInfoActor(world, (uint8_t *)pawn, (uint8_t *)ctrl);
+      } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Logf("onslaught names: EXCEPTION 0x%08X giving %p its info actor", GetExceptionCode(), pawn);
+      }
+    }
     const char *an = NameText(((UObjectMin *)at)->Name);
     const char *nn = nav ? NameText(((UObjectMin *)nav)->Name) : nullptr;
     const char *cn = NameText(((UObjectMin *)ctrl)->Class->Name);
