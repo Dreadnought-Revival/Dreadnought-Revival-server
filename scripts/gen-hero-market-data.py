@@ -40,6 +40,20 @@ TEMPLATES = {g: os.path.join(GAME, "Content", "Generic", "Captain", "CharacterTe
              for g in ("Male", "Female")}
 
 
+# GUESS: which picture the original store showed on a credit pack is not known;
+# this is the client's large credits icon.
+CREDITS_ICON = "/Game/UserInterface/Textures/Generic/UI_Generic_Icon_Credits_Large"
+
+
+# Heroes whose blueprint names no icon of its own (Jerina: no m_highResIcon,
+# no m_icon), by loadout id. A hero tile with no picture URL shows loading dots
+# for ever (mmogbrain/credit_packs.go, the same widget).
+# GUESS: the picture of its hull and tier (Jerina is a tier-IV SniperMedium).
+ICON_FALLBACK = {
+    67043342: "/Game/Generic/UI/ships/Tiers/UI_SniperM_T4.UI_SniperM_T4",
+}
+
+
 # Market texts outside the hero blueprints, by localization key.
 STRINGS = {
     # "Kick-start your career as a mercenary captain. ... The Vanguard Bundle
@@ -109,6 +123,9 @@ def alpha_block(b):
 def decode_texture(path):
     """Width, height, RGBA rows of a cooked UI Texture2D (one inline mip)."""
     d = open(path, "rb").read()
+    raw = decode_bgra(d)
+    if raw:
+        return raw
     for fmt, block in ((b"PF_DXT5", 16), (b"PF_DXT1", 8)):
         tag = struct.pack("<i", len(fmt) + 1) + fmt + b"\0"
         # The name table spells the format the same way; the platform data's
@@ -145,6 +162,37 @@ def decode_texture(path):
                         px[y][x * 4:x * 4 + 4] = bytes((*c, a))
         return w, h, px
     return None
+
+
+def decode_bgra(d):
+    """The same, for an uncompressed PF_B8G8R8A8 texture (the currency icons)."""
+    tag = struct.pack("<i", 12) + b"PF_B8G8R8A8\0"
+    i = d.rfind(tag)
+    if i < 0:
+        return None
+    w, h = struct.unpack_from("<ii", d, i - 12)
+    o = i + len(tag) + 4
+    (mips,) = struct.unpack_from("<i", d, o)
+    _flags, count, _size, offset = struct.unpack_from("<IiiQ", d, o + 8)
+    data = d[offset:offset + count]
+    if mips < 1 or w < 1 or h < 1 or len(data) < w * h * 4:
+        return None
+    rows = []
+    for y in range(h):
+        row = bytearray(data[y * w * 4:(y + 1) * w * 4])
+        row[0::4], row[2::4] = row[2::4], row[0::4]
+        rows.append(row)
+    return w, h, rows
+
+
+def centred(width, height, w, h, rows):
+    """The image in the middle of a transparent canvas, the hero pictures'
+    size, so a square icon is not stretched over a wide tile."""
+    canvas = [bytearray(width * 4) for _ in range(height)]
+    x, y = (width - w) // 2, (height - h) // 2
+    for i, row in enumerate(rows):
+        canvas[y + i][x * 4:(x + w) * 4] = row
+    return width, height, canvas
 
 
 def write_png(path, w, h, rows):
@@ -185,7 +233,7 @@ def main():
             text = localized(ui.get(key, ""))
             if text:
                 entry[field] = text
-        icon = ui.get("m_highResIcon") or ui.get("m_icon")
+        icon = ui.get("m_highResIcon") or ui.get("m_icon") or ICON_FALLBACK.get(item_id)
         if icon:
             path, name = asset_file(icon)
             out = os.path.join(OUT_IMG, name + ".png")
@@ -198,6 +246,12 @@ def main():
                     entry["image"] = name + ".png"
         heroes[str(item_id)] = entry
         print(item_id, entry.get("name", {}).get("en"), entry.get("image"))
+    # The CREDIT PACKS tiles (mmogbrain/credit_packs.go): the client draws a
+    # picture by URL for them, so its own credits icon is served as one.
+    path, name = asset_file(CREDITS_ICON)
+    decoded = decode_texture(path)
+    if decoded:
+        write_png(os.path.join(OUT_IMG, name + ".png"), *centred(512, 320, *decoded))
     strings = {name: localized(key) for name, key in STRINGS.items() if localized(key)}
     write_vanity(localized)
     with open(OUT_JSON, "w") as f:

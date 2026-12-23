@@ -20,8 +20,17 @@ import (
 //     each id up as an int offer (0x14041F980) and lists it when the offer has
 //     its item data (+0x68) and a GP price (+0x30; the CR -> GP tab reads the
 //     credits price +0x34 instead). The amount a tile shows is the "amount"
-//     of the first element of the raw entity's "currency" array (keyed by
-//     the id string), else the item's.
+//     of the first element of the raw entity's "currency" array, else the
+//     item's (0 for a pack). CORRECTED (issue #21, "0 credits"): that raw
+//     entity is NOT the currency catalog's. The catalog parser (0x142A34700)
+//     keys a map by the ids of "Gp2CreditsConversion" and fills it only from
+//     the /bundles entries whose "external_id" is one of them
+//     (creditPackIndex).
+//   - The tile's picture is a URL whenever the offer has item data
+//     (0x140AB2C50 sets m_iconIsWebURL, m_iconPath). UI_Market_Item then
+//     shows its loading dots until the download succeeds, so with no picture
+//     they never stop ("LogHttp: ProcessRequest failed. No URL was
+//     specified").
 //   - An offer priced exactly 1 GP is the exchange rate offer (0x14053C010);
 //     it is left out of the tiles. None is sent: nothing else reads it.
 //   - The entity goes through the market's "item" converter (0x142A5B960):
@@ -64,6 +73,24 @@ var creditPacks = []creditPack{
 
 func (p creditPack) credits() int32 { return p.gp * gatewayGpToCreditsRate }
 
+// creditPackImage is the packs' picture under data/market-images, decoded
+// from the client's own icon (scripts/gen-hero-market-data.py).
+// GUESS: the original store's pack art is not known.
+const creditPackImage = "UI_Generic_Icon_Credits_Large.png"
+
+// creditPackIndex is the packs' part of the /bundles response: the same
+// entities with "external_id" equal to "entity_id", which is where the client
+// reads the credits a CREDIT PACKS tile and its confirmation show (above).
+// Offers are not built from /bundles, so nothing is listed twice.
+func creditPackIndex(playerDataReady bool) []any {
+	out := creditPackEntities(playerDataReady)
+	for _, e := range out {
+		entity := e.(map[string]any)
+		entity["external_id"] = entity["entity_id"]
+	}
+	return out
+}
+
 // creditPackByID finds a pack by item id or by its "999"-prefixed SKU, the
 // two forms an offer id can arrive in.
 func creditPackByID(id int32) (creditPack, bool) {
@@ -95,6 +122,7 @@ func creditPackEntities(playerDataReady bool) []any {
 			quantity:             1,
 			localizedName:        dreadconfig.Localized{"en": name},
 			localizedDescription: dreadconfig.Localized{"en": formatThousands(p.gp) + " GP converted to " + name + "."},
+			image:                creditPackImage,
 		}
 		entity := gatewayMarketEntity(seed, playerDataReady)
 		// The tile reads the raw entity's "currency" as an ARRAY (the parsed

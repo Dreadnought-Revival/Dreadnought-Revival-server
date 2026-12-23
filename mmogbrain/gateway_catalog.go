@@ -129,6 +129,8 @@ func gatewayBootstrapPayload(playerID string, requestedCatalog string, playerDat
 		// right answer. Dropping the lowercase alias as "just a collision" is
 		// what failed the market fetch.
 		bundles := gatewayMarketEntities(gatewayBundleCatalogSeeds(playerID), playerDataReady)
+		// And the credit packs, where the client reads their amounts.
+		bundles = append(bundles, creditPackIndex(playerDataReady)...)
 		payload["Bundles"] = bundles
 		payload["bundles"] = bundles
 		// The bundle index (0x142a5dd80 via 0x142a61be0) reads the response
