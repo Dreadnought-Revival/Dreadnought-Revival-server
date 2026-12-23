@@ -96,6 +96,10 @@ func TestTechTreeClassIdsPassTheManagerStoreGate(t *testing.T) {
 		anchors[techTreeLineAnchor(hull.hullLine)] = true
 	}
 	for _, item := range items {
+		// Hero nodes go out with 0: see TestHeroShipDetailsResolve.
+		if item.hero && !item.module && item.classID == 0 {
+			continue
+		}
 		if item.classID < 0 {
 			t.Fatalf("item %d has ClassId %d; negative is never intended", item.id, item.classID)
 		}

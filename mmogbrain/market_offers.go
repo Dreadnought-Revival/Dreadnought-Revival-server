@@ -277,6 +277,21 @@ func marketBundleByID(id int32) (marketBundle, bool) {
 	return marketBundle{}, false
 }
 
+// listedDescription is the text the shop shows, with the word "Bundle" in it.
+// The client takes an offer that holds a hero ship out of its Bundles tab
+// (exclusion list 0x140aea260, used by 0x140aebe40) and lists it under Hero
+// Ships instead (0x140aea550), unless "Bundle" is in the offer's name or in its
+// English description: 0x140aa6950 looks for it in the "en" text at +0x30, the
+// "description" as 0x142a5e920 stores it, and marks the offer 999. The names are
+// the documented ones, so the word goes in here. The tab's two filters also want
+// a cosmetic in the offer (0x14041e9e0); one without any (Vanguard) stays out.
+func (b marketBundle) listedDescription() string {
+	if len(b.heroes) == 0 || strings.Contains(b.name, "Bundle") || strings.Contains(b.description, "Bundle") {
+		return b.description
+	}
+	return "Bundle: " + b.description
+}
+
 // marketBundleCatalogSeeds lists the bundles, Featured, referencing their
 // contents (ItemIDs) so the client can show what is inside.
 //
@@ -323,7 +338,7 @@ func marketBundleCatalogSeeds(playerID string) []gatewayCatalogEntitySeed {
 			externalID:      strconv.Itoa(int(b.id)),
 			providedCredits: b.credits,
 			displayName:     b.name,
-			description:     b.description,
+			description:     b.listedDescription(),
 			entityType:      "bundle",
 			itemType:        "bundle",
 			priceCurrencyID: vanityCurrency,
@@ -334,7 +349,7 @@ func marketBundleCatalogSeeds(playerID string) []gatewayCatalogEntitySeed {
 			// The original names were English everywhere; descriptions are
 			// localized where the client still has the text.
 			localizedName:        dreadconfig.Localized{"en": b.name},
-			localizedDescription: dreadconfig.Localized{"en": b.description},
+			localizedDescription: dreadconfig.Localized{"en": b.listedDescription()},
 		}
 		if b.featured {
 			seed.promotionFlags = promotionFlagFeatured

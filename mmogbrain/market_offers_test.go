@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Dreadnought-Revival/Dreadnought-Revival-server/mmogbrain/protocol"
@@ -47,6 +48,11 @@ func TestMarketBundlesAreRealAndFeatured(t *testing.T) {
 		}
 		if loc, _ := e["description"].(dreadconfig.Localized); loc["en"] == "" {
 			t.Errorf("%s: no localized description", b.name)
+		}
+		// Without the word in one of the two texts the client files an offer
+		// with a hero ship under Hero Ships and the Bundles tab stays empty.
+		if loc, _ := e["description"].(dreadconfig.Localized); len(b.heroes) > 0 && !strings.Contains(b.name+loc["en"], "Bundle") {
+			t.Errorf("%s: \"Bundle\" is neither in the name nor in the description", b.name)
 		}
 		if e["full_image_url"] == "" {
 			t.Errorf("%s: no picture", b.name)

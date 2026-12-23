@@ -143,7 +143,11 @@ func TestLineRootsAndHeroesAreTheOnlyDroppedNodes(t *testing.T) {
 		inTree[it.id] = true
 	}
 	for _, it := range items {
-		if it.module {
+		// Heroes are the exception: ClassId 0 does not drop them (the loader
+		// only skips their per-ship module record, 0x1404013EE) and an anchor
+		// there breaks the market's ship details; see
+		// TestHeroShipDetailsResolve.
+		if it.module || it.hero {
 			continue
 		}
 		if it.classID <= 0 {
@@ -165,6 +169,36 @@ func TestLineRootsAndHeroesAreTheOnlyDroppedNodes(t *testing.T) {
 		}
 		if inTree[anchor] {
 			t.Errorf("anchor %d for %s is a tree node; the walk would recurse into it", anchor, hull.hullLine)
+		}
+	}
+}
+
+// The client's GetShipDetails lookup (0x1403F5340) takes one hop: a node with a
+// ClassId answers with the node whose Id is that ClassId, and fails if there is
+// none. The market's hero info panel reads ship name, tier, maker and class
+// icon through it.
+func TestHeroShipDetailsResolve(t *testing.T) {
+	nodes := map[int32]techTreeItem{}
+	for _, it := range append(techTreeBaseItems(), techTreeHeroItems()...) {
+		if !it.module {
+			nodes[it.id] = it
+		}
+	}
+	heroes := techTreeHeroItems()
+	if len(heroes) == 0 {
+		t.Fatal("no hero nodes")
+	}
+	for _, hero := range heroes {
+		got := nodes[hero.id]
+		if got.classID != 0 {
+			var ok bool
+			if got, ok = nodes[got.classID]; !ok {
+				t.Errorf("hero %d: ClassId %d names no node, so the panel gets no ship data", hero.id, hero.classID)
+				continue
+			}
+		}
+		if got.id != hero.id || got.tier != hero.tier || got.manufacturer != hero.manufacturer {
+			t.Errorf("hero %d resolves to node %d (tier %d, maker %d)", hero.id, got.id, got.tier, got.manufacturer)
 		}
 	}
 }

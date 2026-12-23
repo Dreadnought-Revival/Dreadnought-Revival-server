@@ -3578,14 +3578,16 @@ func techTreeHeroItems() []techTreeItem {
 		}
 		items = append(items, techTreeItem{
 			id: hero.loadoutID,
-			// A hero is its own column -- nothing researches into or out of it
-			// -- so it is its own class root. Its id is category 3, which the
-			// store gate accepts alongside category 1; see techTreeBaseItems.
-			//
-			// It self-references for the same reason a hull does, and recurses
-			// for the same reason -- a hero having no prerequisite means the
-			// hatch sends it to 0. See techTreeHullClassID.
-			classID:      techTreeHullClassID(hero.loadoutID, nil, hero.hullLine),
+			// ClassId 0, not the line anchor a hull root gets: the market's
+			// info panel finds a hero's ship data through this node
+			// (GetShipDetails 0xAED6E0 -> 0x1404ED280 -> 0x1403F5340), and a
+			// node with a ClassId is only a redirect there -- the client reads
+			// the node whose Id is that ClassId. No node carries an anchor's
+			// id, so the lookup failed: no ship name, a white box for the
+			// class icon, and a tier and maker read from nothing.
+			// The loader (0x1404013EE) skips only the per-ship module record
+			// for ClassId <= 0; the hero is still filed under its maker.
+			classID:      0,
 			manufacturer: manufacturerID,
 			tier:         hero.tier,
 			position:     baseColumns[manufacturerID] + heroColumn[[2]int32{manufacturerID, hero.tier}],
