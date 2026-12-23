@@ -201,7 +201,8 @@ matchmaker can drive it unchanged:
 		portStart  = fs.Int("port-start", getenvInt("PORT_RANGE_START", 7777), "first UDP port in the pool")
 		portEnd    = fs.Int("port-end", getenvInt("PORT_RANGE_END", 7877), "last UDP port in the pool")
 		maxPlayers = fs.Int("max-players", getenvInt("DN_MAX_PLAYERS", 10), "default maximum players per match")
-		maxInst    = fs.Int("max-instances", getenvInt("DN_MAX_INSTANCES", server.AutoMaxInstances), "maximum concurrent battle servers (0 = no cap; -1, the default = follow the memory while running)")
+		maxInst    = fs.Int("max-instances", getenvInt("DN_MAX_INSTANCES", server.AutoMaxInstances), "maximum concurrent battle servers (0 = no cap; -1, the default = what the hardware carries)")
+		limitFile  = fs.String("limit-file", getenv("DN_LIMIT_FILE", ""), "where a limit set while running is kept (default: battle-server-limit.txt beside the log directory)")
 		key        = fs.String("internal-key", internalKeyFromEnv(), "required X-Internal-Key for write routes")
 		register   = fs.Bool("register", false, "register launched matches with master-server")
 		masterURL  = fs.String("master-url", getenv("MASTER_URL", "http://127.0.0.1:8084"), "master-server base URL")
@@ -245,6 +246,9 @@ matchmaker can drive it unchanged:
 		masterClient = master.New(strings.TrimRight(*masterURL, "/"), *key)
 	}
 
+	if *limitFile == "" {
+		*limitFile = filepath.Join(filepath.Dir(filepath.Clean(*logDir)), "battle-server-limit.txt")
+	}
 	mgr := server.NewManager(server.ManagerConfig{
 		GameBinary:        binary,
 		WineExe:           *wineExe,
@@ -253,6 +257,7 @@ matchmaker can drive it unchanged:
 		PortEnd:           *portEnd,
 		MaxPlayers:        *maxPlayers,
 		MaxInstances:      *maxInst,
+		LimitFile:         *limitFile,
 		Master:            masterClient,
 		LogDir:            *logDir,
 		AllowMock:         *allowMock,
@@ -290,13 +295,17 @@ matchmaker can drive it unchanged:
 		fmt.Printf("  binary   %s\n", binary)
 	}
 	fmt.Printf("  ports    %d-%d (%d slots)\n", *portStart, *portEnd, *portEnd-*portStart+1)
-	if *maxInst == server.AutoMaxInstances {
-		fmt.Printf("  capacity follows memory: %d battle servers at once now (DN_MAX_INSTANCES fixes a number)\n", server.DefaultMaxInstances())
-	} else if *maxInst > 0 {
-		fmt.Printf("  capacity %d battle servers at once (DN_MAX_INSTANCES)\n", *maxInst)
-	} else {
-		fmt.Printf("  capacity no cap (DN_MAX_INSTANCES=0)\n")
+	switch l := mgr.Limit(); {
+	case l.Mode == "auto" && l.Limit > 0:
+		fmt.Printf("  capacity automatic: %d battle servers at once now (admin dashboard or DN_MAX_INSTANCES set a number)\n", l.Limit)
+	case l.Limit > 0:
+		fmt.Printf("  capacity %d battle servers at once (dashboard: %v)\n", l.Limit, l.Dashboard)
+	default:
+		fmt.Printf("  capacity no cap\n")
 	}
+	stopMeter := make(chan struct{})
+	defer close(stopMeter)
+	go mgr.MeasureLoad(stopMeter)
 	fmt.Printf("  clients  connect to %s\n", *serverIP)
 	fmt.Printf("  logs     %s\n", *logDir)
 	if *register {

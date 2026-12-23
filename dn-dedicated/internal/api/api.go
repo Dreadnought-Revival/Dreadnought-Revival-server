@@ -11,6 +11,7 @@ package api
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -65,6 +66,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /instances", s.listInstances)
 	mux.HandleFunc("GET /instances/{id}", s.getInstance)
 	mux.HandleFunc("DELETE /instances/{id}", s.requireKey(s.stopInstance))
+	mux.HandleFunc("GET /limit", s.getLimit)
+	mux.HandleFunc("PUT /limit", s.requireKey(s.setLimit))
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("GET /metrics", s.metrics)
 
@@ -374,6 +377,34 @@ func (s *Server) stopInstance(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
 }
 
+func (s *Server) getLimit(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.Manager.Limit())
+}
+
+// setLimit changes the battle-server limit while running: {"limit": 1..ports},
+// or -1 for automatic.
+func (s *Server) setLimit(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Limit *int `json:"limit"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || req.Limit == nil {
+		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	if err := s.Manager.SetLimit(*req.Limit); err != nil {
+		var bad server.ErrBadLimit
+		if errors.As(err, &bad) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.logf("battle server limit not saved: %v", err)
+		writeError(w, http.StatusInternalServerError, "the limit could not be saved")
+		return
+	}
+	s.logf("battle server limit set to %d (-1 = automatic)", *req.Limit)
+	writeJSON(w, http.StatusOK, s.Manager.Limit())
+}
+
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"status":     "ok",
@@ -382,7 +413,7 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 		"ports_used": s.Manager.PortsInUse(),
 		"capacity":   s.Manager.PortCapacity(),
 		// The battle-server cap in force now (0 = none); with the automatic
-		// cap it follows the machine's memory.
+		// cap it follows the hardware.
 		"max_instances": s.Manager.MaxInstancesNow(),
 	})
 }

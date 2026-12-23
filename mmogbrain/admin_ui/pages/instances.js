@@ -1,12 +1,38 @@
 // Battle servers: every host the control plane (dn-dedicated) is running,
 // with its mode, map, players, state, battle log and match, and the stop action.
 (() => {
+  let shown = ''; // the setting the form was filled from; edits survive the refresh
+  const gb = (b) => (b / 1073741824).toFixed(1) + ' GB';
+
+  function renderLimit(l, error) {
+    $('inLimitForm').classList.toggle('hidden', !l);
+    if (!l) {
+      $('inLimitNow').textContent = error ? 'The control plane does not answer.' : 'The running control plane (dn-dedicated) is too old to show or change the limit here.';
+      return;
+    }
+    const limit = l.limit || 'no limit';
+    $('inLimitNow').replaceChildren(
+      el('b', {}, `${l.running} of ${limit} running`), ' ', chip(l.mode === 'auto' ? 'automatic' : l.mode === 'fixed' ? 'fixed number' : 'no limit'), ' ',
+      l.refusing ? chip('no new server now: ' + l.refusing, 'warn') : chip('room for more', 'good'));
+    $('inLimitWhy').textContent = `Automatic allows ${l.auto || 'any number'} now: ${l.by_memory || '?'} by memory (${gb(l.memory_total)}, ${gb(l.memory_free)} free), ${l.by_cpu || '?'} by processor (${l.cpus} cores` +
+      (l.cpu_used >= 0 ? `, ${l.cpu_used.toFixed(1)} in use` : '') + (l.cpu_measured ? '; from what the running servers use' : '; by rule, until three servers have been measured') + ').';
+    $('inLimitN').max = l.max;
+    const key = l.mode + l.limit * (l.mode === 'fixed');
+    if (key !== shown) {
+      shown = key;
+      $('inLimitMode').value = l.mode === 'auto' ? 'auto' : 'fixed';
+      $('inLimitN').value = l.limit || l.auto || 1;
+    }
+    $('inLimitN').disabled = $('inLimitMode').value === 'auto';
+  }
+
   const { $, el, api, card, chip, table, link, playerLink, ago, duration, parseTime, fmt, modeName, act, setBadge, when } = Admin;
 
   const stateChip = (i) => i.crashed ? chip('crashed: ' + i.crashed, 'bad') : i.ready ? chip('running', 'good') : chip(i.running ? 'starting' : 'stopped', 'warn');
 
   async function load() {
     const d = await api('/instances');
+    renderLimit(d.limit, d.error);
     const list = (d.instances || []).slice().sort((a, b) => a.port - b.port);
     const crashed = list.filter((i) => i.crashed).length;
     $('inCards').replaceChildren(
@@ -47,10 +73,32 @@
     html: `
       <div class="grid" id="inCards"></div>
       <div class="banner hidden" id="inError"></div>
+      <section class="manage"><h2>Limit</h2>
+        <div id="inLimitNow"></div><div class="muted" id="inLimitWhy" style="margin-top:6px"></div>
+        <div id="inLimitForm">
+          <div class="fields"><label>Mode<select id="inLimitMode"><option value="auto">Automatic</option><option value="fixed">Fixed number</option></select></label>
+            <label>Battle servers at once<input id="inLimitN" type="number" min="1" step="1"></label></div>
+          <div class="row"><button class="btn primary" id="inLimitSave" type="button">Save</button></div>
+          <div class="muted">Applies at once and stays after a restart. Lowering it stops no running match; new ones wait until enough have finished. A fixed number is not checked against the processor, but no server starts without enough free memory.</div>
+        </div>
+        <p id="inLimitMsg"></p>
+      </section>
       <section><h2>Running hosts</h2>
         <div class="muted" style="margin-bottom:8px">Every battle server the control plane is running. A crashed host can stay listed until it is stopped (Wine's debugger keeps it alive); the state comes from its battle log.</div>
         <div id="inTable"></div>
       </section>`,
+    init() {
+      $('inLimitMode').onchange = () => { $('inLimitN').disabled = $('inLimitMode').value === 'auto'; };
+      $('inLimitSave').onclick = async () => {
+        const auto = $('inLimitMode').value === 'auto', n = Number($('inLimitN').value);
+        if (!auto && !(Number.isInteger(n) && n >= 1)) { $('inLimitMsg').textContent = 'Enter a whole number of 1 or more.'; return; }
+        if (!confirm(auto ? 'Let the server work out the limit from the hardware?' : `Allow at most ${n} battle servers at once?`)) return;
+        $('inLimitSave').disabled = true;
+        await act(() => Admin.postJSON('/instances/limit', { limit: auto ? -1 : n }), $('inLimitMsg'), 'Saved.');
+        $('inLimitSave').disabled = false; shown = '';
+        Admin.refresh();
+      };
+    },
     load,
   });
 })();

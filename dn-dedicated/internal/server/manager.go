@@ -33,6 +33,10 @@ type ManagerConfig struct {
 	// machine has right now (MaxInstancesNow).
 	MaxInstances int
 
+	// LimitFile keeps a limit set while running (SetLimit); it wins over
+	// MaxInstances. Empty: not kept.
+	LimitFile string
+
 	// Master is optional. When nil, instances run without being registered in
 	// the server browser -- which is the normal case for a purely local server.
 	Master *master.Client
@@ -109,6 +113,9 @@ type Manager struct {
 	mu        sync.RWMutex
 	instances map[string]*Instance
 	inUse     map[int]bool
+	override  *int // the limit set while running, nil = cfg.MaxInstances
+
+	load loadMeter
 }
 
 // NewManager returns a Manager with an empty pool.
@@ -125,11 +132,13 @@ func NewManager(cfg ManagerConfig) *Manager {
 	if cfg.LogTo == nil {
 		cfg.LogTo = os.Stderr
 	}
-	return &Manager{
+	m := &Manager{
 		cfg:       cfg,
 		instances: make(map[string]*Instance),
 		inUse:     make(map[int]bool),
 	}
+	m.loadLimit()
+	return m
 }
 
 // Config exposes the manager's configuration (read-only use).
@@ -483,62 +492,29 @@ func countCPUList(list string) int {
 	return n
 }
 
-// MaxInstancesNow is the cap in force right now: the configured number, or
-// for AutoMaxInstances the one the current memory allows. 0 = no cap.
+// MaxInstancesNow is the cap in force right now: the number set on the
+// dashboard or at start-up, or for AutoMaxInstances what the hardware carries
+// (autoLimit). 0 = no cap.
 func (m *Manager) MaxInstancesNow() int {
-	if m.cfg.MaxInstances == AutoMaxInstances {
-		return DefaultMaxInstances()
+	n, _ := m.setting()
+	if n == AutoMaxInstances {
+		return m.autoLimit()
 	}
-	if m.cfg.MaxInstances < 0 {
-		return 0
-	}
-	return m.cfg.MaxInstances
+	return max(n, 0)
 }
 
-// AtCapacity reports whether no further battle server may start: the cap
-// (MaxInstancesNow) is reached, or -- with the automatic cap -- the memory
-// actually free right now would not hold one more host, whatever the
-// arithmetic says (hosts above their budget, or something else using
-// memory). Racy by nature (a slot can free or fill right after), which is
-// fine for a cap whose point is not to run out of memory.
-func (m *Manager) AtCapacity() bool {
-	limit := m.MaxInstancesNow()
-	m.mu.RLock()
-	running := len(m.instances)
-	m.mu.RUnlock()
-	if limit > 0 && running >= limit {
-		return true
-	}
-	if m.cfg.MaxInstances == AutoMaxInstances {
-		if avail := availableMemory(); avail > 0 && avail < hostMemoryBytes {
-			return true
-		}
-	}
-	return false
-}
+// AtCapacity reports whether no further battle server may start (refusal).
+// Racy by nature (a slot can free or fill right after), which is fine for a
+// cap whose point is not to run out of memory.
+func (m *Manager) AtCapacity() bool { return m.refusal() != "" }
 
-// DefaultMaxInstances sizes the cap from the machine as it is now:
-// hostMemoryBytes per battle server after reservedMemoryBytes for the rest of
-// the stack, and at most three per two usable CPUs. 0 when memory cannot be
-// read (no cap).
+// DefaultMaxInstances is the automatic cap of an idle machine, before any
+// battle server was measured: hostMemoryBytes per battle server after
+// reservedMemoryBytes for the rest of the stack, and at most three per two
+// usable CPUs. 0 when memory cannot be read (no cap).
 //
 // GUESS: three hosts per two CPUs. With 14 hosts running at 58 frames a second
 // the stack used 9.0 of 12 cores, 0.64 per host (2026-12-23). The mod now runs
 // hosts at the game's own server rate of 30, which took half the CPU in side by
-// side tests, so 18 hosts should use 6 to 7 of the 12 cores (operator: the
-// container must not be run at 100% CPU). With DN_HOST_MAX_FPS=0 set
-// DN_MAX_INSTANCES=14.
-func DefaultMaxInstances() int {
-	total := totalMemory()
-	if total <= 0 {
-		return 0
-	}
-	n := int((total - reservedMemoryBytes) / hostMemoryBytes)
-	if cpus := cpuCount(); cpus > 0 {
-		n = min(n, max(cpus*3/2, 1))
-	}
-	if n < 1 {
-		n = 1
-	}
-	return n
-}
+// side tests. Once hosts run, cpuLimit uses what they really cost.
+func DefaultMaxInstances() int { return (&Manager{}).autoLimit() }

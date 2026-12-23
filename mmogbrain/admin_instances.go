@@ -4,8 +4,10 @@ package main
 // stop action, for the dashboard's Battle servers page.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -124,7 +126,11 @@ func adminAPIInstances(w http.ResponseWriter, _ *http.Request) {
 	for i := range list {
 		list[i].Log = instanceLogName(list[i].StartedAt, list[i].Port)
 	}
-	writeAdminJSON(w, map[string]any{"instances": list})
+	out := map[string]any{"instances": list}
+	if limit, status, err := controlPlaneLimit(http.MethodGet, nil); err == nil && status == http.StatusOK {
+		out["limit"] = limit
+	}
+	writeAdminJSON(w, out)
 }
 
 // instanceLogName is the battle log file of a running instance (the name
@@ -139,6 +145,58 @@ func instanceLogName(startedAt string, port int) string {
 		return ""
 	}
 	return name
+}
+
+// controlPlaneLimit reads (GET) or sets (PUT) dn-dedicated's battle server
+// limit. The setting lives there, beside the thing it limits, and outlives
+// restarts of both services. A control plane from before 2026-12-23 answers 404.
+func controlPlaneLimit(method string, body []byte) (map[string]any, int, error) {
+	req, err := http.NewRequest(method, strings.TrimRight(adminDash.controlPlaneURL, "/")+"/limit", bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("X-Internal-Key", adminDash.internalKey)
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out map[string]any
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&out); err != nil && resp.StatusCode == http.StatusOK {
+		return nil, resp.StatusCode, err
+	}
+	return out, resp.StatusCode, nil
+}
+
+// adminAPISetInstanceLimit: {"limit": n}, or -1 for automatic. Applies to the
+// next battle server; running ones are left alone.
+func adminAPISetInstanceLimit(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Limit *int `json:"limit"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || req.Limit == nil {
+		writeAdminError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	body, _ := json.Marshal(map[string]int{"limit": *req.Limit})
+	limit, status, err := controlPlaneLimit(http.MethodPut, body)
+	switch {
+	case err != nil:
+		writeAdminError(w, http.StatusBadGateway, "control plane unreachable")
+		return
+	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
+		writeAdminError(w, http.StatusBadGateway, "the running control plane (dn-dedicated) is too old for this setting")
+		return
+	case status == http.StatusBadRequest:
+		msg, _ := limit["error"].(string)
+		writeAdminError(w, http.StatusBadRequest, msg)
+		return
+	case status != http.StatusOK:
+		writeAdminError(w, http.StatusBadGateway, fmt.Sprintf("the control plane answered %d", status))
+		return
+	}
+	adminAudit(currentMmogPlayerStateDB(), r, "battle server limit", "", map[string]any{"limit": *req.Limit})
+	writeAdminJSON(w, map[string]any{"limit": limit})
 }
 
 func adminAPIStopInstance(w http.ResponseWriter, r *http.Request) {

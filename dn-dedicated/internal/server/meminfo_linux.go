@@ -51,3 +51,19 @@ func usableCPUs() int {
 	}
 	return runtime.NumCPU()
 }
+
+// usedCPUSeconds reads the CPU time used by everything in this container from
+// cgroup v2; 0 when unreadable.
+func usedCPUSeconds() float64 {
+	b, err := os.ReadFile("/sys/fs/cgroup/cpu.stat")
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "usage_usec "); ok {
+			n, _ := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			return n / 1e6
+		}
+	}
+	return 0
+}

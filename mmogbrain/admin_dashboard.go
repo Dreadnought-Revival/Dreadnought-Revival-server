@@ -41,6 +41,7 @@ func registerAdminDashboard(r *mux.Router, adminKey, controlPlaneURL, internalKe
 	api.Use(staffAPIMiddleware(adminKey))
 	api.HandleFunc("/overview", adminAPIOverview).Methods(http.MethodGet)
 	api.HandleFunc("/instances", adminAPIInstances).Methods(http.MethodGet)
+	api.HandleFunc("/instances/limit", adminAPISetInstanceLimit).Methods(http.MethodPost)
 	api.HandleFunc("/instances/{id}", adminAPIStopInstance).Methods(http.MethodDelete)
 	api.HandleFunc("/online", adminAPIOnline).Methods(http.MethodGet)
 	api.HandleFunc("/matches", adminAPIMatches).Methods(http.MethodGet)
