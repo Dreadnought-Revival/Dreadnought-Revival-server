@@ -1276,6 +1276,49 @@ static int __fastcall HookGetNetMode(void *netDriver) {
 }
 
 // ---------------------------------------------------------------------------
+// CPU: the frame limiter's busy wait, and the server's own tick rate
+//
+// UEngine's frame limiter (0x1CA08E0-, chunks up to 0x1CA0BF7) sleeps until
+// 2 ms before the next frame is due and spends the rest -- or the whole wait
+// when it is under 5 ms -- in a loop of FPlatformProcess::Sleep(0) (0xCC5C20,
+// call at 0x1CA0BC3), which keeps the core busy. Hosts run at about 57 frames
+// a second (measured on 12 live hosts, 2026-12-23). The mod turns only that
+// call into Sleep(1); a frame can start up to a millisecond late, nothing else
+// changes.
+//
+// The game's own config caps a server at NetServerMaxTickRate=30 (in its
+// paks), but these hosts start as a listen server and got the player's limit,
+// SmoothedFrameRateRange up to 60. So they are capped at 30 with the engine's
+// own t.MaxFPS (setter 0x198B1B0). Measured side by side with 16 bots: 24% of a
+// core instead of 47%. DN_HOST_MAX_FPS=<n> sets another cap, 0 = none.
+#define HOST_MAX_FPS 30.0f
+#define RVA_PLATFORM_SLEEP 0xCC5C20
+#define RVA_LIMITER_SPIN_RETURN 0x1CA0BC8
+#define RVA_SET_MAX_FPS 0x198B1B0
+typedef void(__fastcall *tPlatformSleep)(float seconds);
+static tPlatformSleep g_origPlatformSleep = nullptr;
+
+static void __fastcall HookPlatformSleep(float seconds) {
+  if ((uintptr_t)__builtin_return_address(0) == g_base + RVA_LIMITER_SPIN_RETURN) {
+    static bool s_first = true; // game thread only
+    if (s_first) {
+      s_first = false;
+      char env[16];
+      DWORD n = GetEnvironmentVariableA("DN_HOST_MAX_FPS", env, sizeof(env));
+      float fps = n > 0 && n < sizeof(env) ? (float)atof(env) : HOST_MAX_FPS;
+      if (fps < 10.0f || fps > 120.0f)
+        fps = 0.0f;
+      if (fps > 0.0f)
+        ((void(__fastcall *)(float))(g_base + RVA_SET_MAX_FPS))(fps);
+      Logf("frame limiter: sleeps instead of spinning; frame rate cap %.0f (0 = the game's own)", fps);
+    }
+    Sleep(1);
+    return;
+  }
+  g_origPlatformSleep(seconds);
+}
+
+// ---------------------------------------------------------------------------
 // AI in the proving ground
 //
 // Verified 2026-09-24 (disassembly + live memory of a BC host):
@@ -15433,6 +15476,15 @@ static DWORD WINAPI Startup(LPVOID) {
            "net driver now reports DEDICATED.",
            RVA_NETDRIVER_GET_NET_MODE, nm);
     }
+  }
+
+  {
+    void *ps = (void *)(g_base + RVA_PLATFORM_SLEEP);
+    if (MH_CreateHook((LPVOID)ps, (LPVOID)&HookPlatformSleep, (LPVOID *)&g_origPlatformSleep) != MH_OK ||
+        MH_EnableHook(ps) != MH_OK)
+      Logf("frame limiter: FAILED to hook FPlatformProcess::Sleep at RVA 0x%X; the busy wait stays", RVA_PLATFORM_SLEEP);
+    else
+      Logf("installed: FPlatformProcess::Sleep hooked at RVA 0x%X (frame limiter)", RVA_PLATFORM_SLEEP);
   }
 
   // Not switchable: without it a host dies whenever restrictions change.

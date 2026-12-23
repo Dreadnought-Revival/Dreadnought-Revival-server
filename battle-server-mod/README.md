@@ -121,6 +121,18 @@ What to look for in the host log:
 ... TeleportPlayersFromOrbit ...        and NO "that is not in orbit!" after it
 ```
 
+## Tick rate and CPU (always on, 2026-12-23)
+
+Hosts ran at 57-60 frames a second, the limit of a player's game, because they
+start as a listen server. The game's own config caps a server at
+`NetServerMaxTickRate=30`, so the mod sets `t.MaxFPS` to 30. It also replaces the
+frame limiter's busy wait with a real 1 ms sleep. Side by side: 16 bots in Team
+Elimination 24% of a core instead of 47%, Onslaught without players 15% instead
+of 35%. Log line: `frame limiter: sleeps instead of spinning; frame rate cap 30`.
+
+`DN_HOST_MAX_FPS=<n>` in dn-dedicated's environment sets another cap, `0` none;
+then also set `DN_MAX_INSTANCES=14`, the automatic limit counts on 30.
+
 ## The player's own fit
 
 Always on (verified live 2026-09-25). The host used to spawn every ship with its DEFAULT precast fit,
