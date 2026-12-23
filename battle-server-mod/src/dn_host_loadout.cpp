@@ -2874,7 +2874,16 @@ static void LogTargetLists() {
 // with killer none, ages 2.1/4.1/6.1.. s, then 2.007 s for respawns; live host
 // logs: ~2850 of ~3500 small-creep kill gaps exactly 2 s. The original server
 // must have sized the manager from the game mode; this does the same: the
-// per-team cap is the mode's small-creep maximum, the total is two teams of it.
+// per-team cap is twice the mode's small-creep maximum, the total two teams of
+// that. Twice, since 2026-12-23: SpawnCreep's check (0x27D740) counts every
+// ship still in the manager's list, wrecks too (a wreck stays ~15 s), while
+// CountOnslaughtCreeps has not counted them since 2026-12-22. With the cap at
+// the maximum, every fighter respawn after its 2 s was refused until the wreck
+// was gone: refused spawns per match went from a median of 0 to 114 (190
+// matches before, 55 after) and kill to respawn was still 16.5 s (median)
+// against 17.8. Only the mod spawns
+// fighters and it keeps the LIVING ones at the maximum, and the tick's cull
+// counts the living, so the larger cap adds no ships and culls none.
 // Assault and command ships are not managed (SpawnActor path) and unaffected.
 #define RVA_CREEP_MANAGER 0x28D620
 #define OFF_CM_MAX_PER_TEAM 0x3C0
@@ -2884,12 +2893,13 @@ static void FitCreepManager(int perTeam) {
   if (!m || !IsReadable(m + OFF_CM_MAX_PER_TEAM, 0x10))
     return;
   int32_t *pt = (int32_t *)(m + OFF_CM_MAX_PER_TEAM), *tot = (int32_t *)(m + OFF_CM_MAX_TOTAL);
-  if (*pt == perTeam && *tot == 2 * perTeam)
+  int want = 2 * perTeam; // room for the wrecks of a whole wave
+  if (*pt == want && *tot == 2 * want)
     return;
-  Logf("onslaught creeps: creep manager %p caps per team %d / total %d -> %d / %d (its own cull would destroy the "
-       "surplus ships)", m, *pt, *tot, perTeam, 2 * perTeam);
-  *pt = perTeam;
-  *tot = 2 * perTeam;
+  Logf("onslaught creeps: creep manager %p caps per team %d / total %d -> %d / %d (%d living ships a team plus their "
+       "wrecks)", m, *pt, *tot, want, 2 * want, perTeam);
+  *pt = want;
+  *tot = 2 * want;
 }
 
 static void OnslaughtCreepTick(uint8_t *gm) {
