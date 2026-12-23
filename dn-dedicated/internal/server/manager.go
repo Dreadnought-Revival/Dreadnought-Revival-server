@@ -519,21 +519,22 @@ func (m *Manager) AtCapacity() bool {
 
 // DefaultMaxInstances sizes the cap from the machine as it is now:
 // hostMemoryBytes per battle server after reservedMemoryBytes for the rest of
-// the stack, and at most one per usable CPU. 0 when memory cannot be read (no
-// cap).
+// the stack, and at most seven per six usable CPUs. 0 when memory cannot be
+// read (no cap).
 //
-// GUESS: one host per CPU. Measured 0.58-0.90 of a core per running host
-// (lifetime average, three hosts, 2026-11-29), so 12 hosts on 12 CPUs use
-// about 7-11 of them and leave the rest for the stack; 14 by memory alone
-// would not (operator: the container must not be run at 100% CPU).
+// GUESS: seven hosts per six CPUs. Measured with all 12 hosts running on 12
+// CPUs (2026-12-23): 7.8 cores for the whole stack, 0.65 per host, while
+// players waited for a free one. So 14 hosts should use about 9.2 of the 12
+// cores and leave room for busy moments (operator: the container must not be
+// run at 100% CPU). It was one per CPU until then.
 func DefaultMaxInstances() int {
 	total := totalMemory()
 	if total <= 0 {
 		return 0
 	}
 	n := int((total - reservedMemoryBytes) / hostMemoryBytes)
-	if cpus := cpuCount(); cpus > 0 && n > cpus {
-		n = cpus
+	if cpus := cpuCount(); cpus > 0 {
+		n = min(n, max(cpus*7/6, 1))
 	}
 	if n < 1 {
 		n = 1
