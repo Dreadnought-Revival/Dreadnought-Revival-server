@@ -37,8 +37,28 @@ import (
 // up (a player was sent into one two minutes after its end, 2026-11-13); it
 // takes nobody.
 //
+// Nor, for part of it, a match whose pre-match countdown is running out
+// (issue #7, measured 2026-12-23 on the host logs of 12-16..22). The client
+// streams the arena for its orbit only while the countdown it receives
+// (GameState +0x4E4) is above a threshold of its own (+0x1D88, checked in
+// 0x3900E0), and nothing makes it look again: it sits in a loaded map with no
+// ship selection until the player leaves. Joins that arrived in the last 15 s
+// before the start failed 33 of 85 times, against 2 of 389 after it. The host
+// starts about 75 s after it is ready, so no one is put in between
+// backfillCountdownFrom and backfillCountdownTo; they form a match of their
+// own, and after it the drop-in works again.
+//
 // GUESS: the window. The original game's join-in-progress rules are not
 // known; 3 minutes keeps a joiner well inside a ~10 minute match.
+
+// The age of a ready host, in which a late join lands in the end of its
+// countdown (above). By the age of the slot when added, 50-70 s failed 28 of
+// 83 times, every other 10 s step at most 5%. GUESS: the edges; a host that
+// starts late (1 in 10 after 85 s) is not covered.
+const (
+	backfillCountdownFrom = 45 * time.Second
+	backfillCountdownTo   = 75 * time.Second
+)
 
 // backfillMatch is a running match a waiting party could join.
 type backfillMatch struct {
@@ -61,11 +81,14 @@ func (m *Matchmaker) backfill(gameMode string, tierMin, fleetType int, pvpOnly b
 	if err != nil || len(groups) == 0 {
 		return 0, err
 	}
-	cutoff := time.Now().UTC().Add(-m.BackfillWindow).Format(time.RFC3339)
+	now := time.Now().UTC()
+	cutoff := now.Add(-m.BackfillWindow).Format(time.RFC3339)
 	rows, err := m.DB.Query(`SELECT id, battle_match_id FROM matches
 		WHERE status='active' AND custom=0 AND game_mode=? AND fleet_type=? AND pvp_only=? AND server_ready_at IS NOT NULL
 		  AND datetime(created_at) >= datetime(?)
-		ORDER BY created_at DESC`, runMode, fleetType, pvpOnly, cutoff)
+		  AND NOT (datetime(server_ready_at) <= datetime(?) AND datetime(server_ready_at) > datetime(?))
+		ORDER BY created_at DESC`, runMode, fleetType, pvpOnly, cutoff,
+		now.Add(-backfillCountdownFrom).Format(time.RFC3339), now.Add(-backfillCountdownTo).Format(time.RFC3339))
 	if err != nil {
 		return 0, err
 	}

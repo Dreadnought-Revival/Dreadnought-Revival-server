@@ -232,3 +232,27 @@ func TestBackfillSkipsCustomMatches(t *testing.T) {
 		t.Fatalf("placed %d (err %v) into a custom match", placed, err)
 	}
 }
+
+// A match whose countdown is running out takes nobody: a client that loads
+// then never gets its ship selection (issue #7). Before and after, it does.
+func TestBackfillSkipsTheEndOfTheCountdown(t *testing.T) {
+	for _, c := range []struct {
+		age  time.Duration
+		want int
+	}{
+		{30 * time.Second, 1},
+		{backfillCountdownFrom + 2*time.Second, 0},
+		{backfillCountdownTo - 2*time.Second, 0},
+		{backfillCountdownTo + 2*time.Second, 1},
+	} {
+		database := pvpTestDB(t)
+		m, _ := pvpMatchmaker(t, database, 10)
+		m.BackfillWindow = 3 * time.Minute
+		m.BackfillModes = map[string]bool{"TDM": true}
+		addRunningMatch(t, m, "running", "TDM", 1, c.age, true, map[string]int{"first": 1})
+		queuePlayer(t, database, "q1", "second", "TDM", time.Now().UTC().Format(time.RFC3339))
+		if placed, err := m.backfill("TDM", 1, 1, false); err != nil || placed != c.want {
+			t.Errorf("host ready %v ago: placed %d (err %v), want %d", c.age, placed, err, c.want)
+		}
+	}
+}

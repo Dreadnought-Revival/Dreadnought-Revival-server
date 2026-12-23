@@ -16,6 +16,30 @@
 # this file. game-manager and master-server authenticate to each other with
 # INTERNAL_API_KEY, falling back to ADMIN_KEY.
 set -u
+
+# The services must not live in a login session's cgroup: when that session
+# ends or is killed, systemd kills everything started from it, and the server
+# goes down with it (2026-12-23 00:30, the machine ran out of memory). So on a
+# systemd host, started as root, this script first puts itself into a scope of
+# its own, and every service it starts stays there. OOMPolicy=continue: the
+# kernel killing one battle server must not make systemd stop the whole stack.
+# The dashboard's restart (mmogbrain/restart.go) runs this from inside the
+# scope already, so nothing moves.
+UNIT=dreadnought-services
+if [ -d /run/systemd/system ] && [ "$(id -u)" = 0 ] && command -v systemd-run >/dev/null 2>&1 &&
+    ! grep -q "/$UNIT\.scope" /proc/self/cgroup; then
+    if systemctl is-active --quiet "$UNIT.scope"; then
+        # Some services still run there (a restart of one): join them.
+        if echo $$ >"/sys/fs/cgroup$(systemctl show -p ControlGroup --value "$UNIT.scope")/cgroup.procs"; then
+            exec setsid --wait bash "$0" "$@" # out of the terminal's session too
+        fi
+        echo "WARNING: could not join $UNIT.scope; what starts now dies with this login session." >&2
+    else
+        exec systemd-run --scope --collect --quiet --unit="$UNIT" -p OOMPolicy=continue \
+            setsid --wait bash "$0" "$@"
+    fi
+fi
+
 cd "$(dirname "$0")/.." || exit 1
 ROOT="$PWD"
 RUN_DIR="$ROOT/run"
