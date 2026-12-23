@@ -28,7 +28,9 @@ var targetSizes = map[string]int{
 	// 7228 -> 7231 (+3): ship class goes out as EYShipClass (class x size,
 	// e.g. 14 = YSC_ASSAULT_MEDIUM) instead of baseClass+1, which always named a
 	// LIGHT hull. Two-digit values for the medium starters. See loadoutEYShipClass.
-	"YA_RequestStaticFleetData": 7231,
+	// 7231 -> 7247 (+16): an empty officer slot goes out as "-1", not "0"
+	// (issue #9), one byte longer in 4 slots of 4 starter ships.
+	"YA_RequestStaticFleetData": 7247,
 	"YA_GetFeatureToggle":       111,
 	// Now 967 (+433): GameModes is emitted at the message ROOT as well as inside
 	// "result". The response's own handler calls GetGameModesData

@@ -453,7 +453,13 @@ func (loadout mmogShipLoadoutSeed) abilityItemIDs() []int32 {
 }
 
 func (loadout mmogShipLoadoutSeed) perkItemIDs() []int32 {
-	return collectNonZeroItemIDs(loadout.perkIDs[:]...)
+	items := make([]int32, 0, len(loadout.perkIDs))
+	for _, id := range loadout.perkIDs {
+		if id > 0 { // -1 is an empty slot, not an item
+			items = append(items, id)
+		}
+	}
+	return items
 }
 
 func (loadout mmogShipLoadoutSeed) perkNames() []string {
@@ -1229,6 +1235,15 @@ func customMmogShipLoadoutsForPayload(loadouts []mmogShipLoadoutSeed) []mmogShip
 	return custom
 }
 
+// perkSlotValue is how an officer slot is stored and sent: -1 when empty, like
+// every other slot. Starter ships were seeded and sent as 0 (issue #9).
+func perkSlotValue(id int32) int32 {
+	if id <= 0 {
+		return -1
+	}
+	return id
+}
+
 func isDefaultStarterShipLoadout(loadout mmogShipLoadoutSeed) bool {
 	starter, ok := starterLoadoutByPrecastID(loadout.precastLoadoutID)
 	if !ok {
@@ -1248,7 +1263,7 @@ func isDefaultStarterShipLoadout(loadout mmogShipLoadoutSeed) bool {
 		}
 	}
 	for idx := range loadout.perkIDs {
-		if loadout.perkItemID(idx) != starter.perkItemID(idx) {
+		if perkSlotValue(loadout.perkItemID(idx)) != perkSlotValue(starter.perkItemID(idx)) {
 			return false
 		}
 	}

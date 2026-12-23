@@ -161,54 +161,64 @@ func briefingShipPage(ship int32) int32 {
 	return ship
 }
 
-// officerBriefingsOwnedThroughShips is every briefing the player owns by
-// owning ships: the ones its ships fit (the 101s) and the ones its ships
-// unlock. Shared ids, so they count on every ship.
+// officerBriefingsOwnedThroughShips is every briefing the player owns: the
+// ones any owned ship fits (the 101s; a hero's own), bought rows, and the
+// ones an owned ship unlocks. Shared ids, so they count on every ship.
+//
+// It feeds the inventory AND PurchasesData, and the two must agree: the tech
+// tree and the fitting check read PurchasesData, the briefing selection reads
+// the inventory. Where they did not, a briefing showed as researched and
+// could be equipped from the tree, but was missing from the selection on every
+// ship (issue #22; 569 of 1166 players on 2026-12-23). Two causes:
+//
+//   - a hero's fitted briefings were in PurchasesData only;
+//   - the unlock counted BOUGHT modules, while the client counts every owned
+//     module of the ship, the fitted defaults of other owned ships included
+//     (GetNumOfPurchasedTechTreeItemsByShipId 0x542730) -- the same mismatch
+//     the next-ship gate had until 2026-10-02 (62 players).
+//
+// GUESS: that a hero's fitted briefing is usable on every ship. The server has
+// told the client it is owned, and accepted it in any fit, all along; nothing
+// says how the original treated it.
 func officerBriefingsOwnedThroughShips(playerPID string) []int32 {
 	hulls := map[int32]baseShipLoadout{}
 	for _, h := range baseShipLoadouts {
 		hulls[h.loadoutID] = h
 	}
+	owned := map[int32]bool{}
+	briefings := map[int32]bool{}
+	for _, id := range ownedGearIDs(playerPID) {
+		owned[id] = true
+		if isOfficerBriefing(id) {
+			briefings[id] = true
+		}
+	}
 	unlockedBy := map[int32][]int32{}
 	for briefing, ship := range officerBriefingUnlockShip {
 		unlockedBy[ship] = append(unlockedBy[ship], briefing)
 	}
-	seen := map[int32]bool{}
-	var out []int32
-	add := func(id int32) {
-		if id > 0 && isOfficerBriefing(id) && !seen[id] {
-			seen[id] = true
-			out = append(out, id)
-		}
-	}
-	bought := map[int32]bool{}
-	for _, id := range ownedPurchaseItemIDs(playerPID) {
-		bought[id] = true
-	}
 	for _, l := range ownedShipLoadoutsForPlayerData(mmogPlayerStateForPID(playerPID), playerPID) {
 		hull, ok := hulls[l.precastLoadoutID]
-		if !ok {
-			continue
-		}
-		for _, p := range hull.perks {
-			add(p)
-		}
-		if len(unlockedBy[hull.loadoutID]) == 0 {
+		if !ok || len(unlockedBy[hull.loadoutID]) == 0 {
 			continue
 		}
 		// The ship's own briefing needs officerBriefingModulesRequired of its
-		// modules bought first.
+		// modules owned first.
 		have := int32(0)
 		for _, item := range techTreeModuleItems(hull, 0) {
-			if !isOfficerBriefing(item.id) && bought[item.id] {
+			if !isOfficerBriefing(item.id) && owned[item.id] {
 				have++
 			}
 		}
 		if have >= officerBriefingModulesRequired {
 			for _, b := range unlockedBy[hull.loadoutID] {
-				add(b)
+				briefings[b] = true
 			}
 		}
+	}
+	out := make([]int32, 0, len(briefings))
+	for id := range briefings {
+		out = append(out, id)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out

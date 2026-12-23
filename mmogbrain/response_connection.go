@@ -307,6 +307,8 @@ type mmogConnState struct {
 	fleetsRequestID   [16]byte
 	fleetsRequestType uint16
 	fleetsRequestSeen bool
+	// career is the client's career progression request (career_refresh.go).
+	career careerRefreshState
 	// gatewayReadySignalled records that we have told the gateway the client
 	// has player data. Deliberately NOT set the moment we write the
 	// YA_PlayerGet response: the client processes HTTP callbacks well before
@@ -891,6 +893,10 @@ func processMmogAppFrames(log *logrus.Logger, conn net.Conn, remote string, fram
 						}
 					}
 				}
+			}
+			// Career goal progress the client only asks for at login.
+			if err := refreshCareerProgress(log, conn, remote, appEncoder, encryptResponses, state, requestName, frame); err != nil {
+				return err
 			}
 			if requestName == "YA_UnlockItem" && claimItemPushEnabled {
 				// OFF BY DEFAULT because it is DESTRUCTIVE. Measured twice on a

@@ -2,6 +2,7 @@ package main
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Dreadnought-Revival/Dreadnought-Revival-server/mmogbrain/protocol"
@@ -176,6 +177,121 @@ func TestNextShipNeedsModulesByTier(t *testing.T) {
 	for tier := int32(1); tier <= 4; tier++ {
 		if !seen[tier] {
 			t.Errorf("no ship unlocks from a tier %d parent", tier)
+		}
+	}
+}
+
+// Issue #22: every briefing the client is told it owns (PurchasesData: the
+// tech tree and the fitting check) must be in the inventory too, which is what
+// the briefing selection lists -- and in both frames that carry it.
+//
+// Two ways they differed: an owned hero's fitted briefing, and a ship whose
+// two modules the player owns through another ship's fitted defaults rather
+// than bought (the client shows its requirement as met either way).
+func TestOwnedBriefingsReachTheInventory(t *testing.T) {
+	const jutland int32 = 33489286
+	const retaliator int32 = 117374978
+	var tierV int32
+	for _, h := range baseShipLoadouts {
+		if h.hullLine == "DreadnoughtHeavy" && h.tier == 5 {
+			tierV = h.loadoutID
+		}
+	}
+	var hero int32
+	for _, h := range heroShipLoadouts {
+		for _, p := range h.perks {
+			if p > 0 && officerBriefingUnlockShip[p] != 0 {
+				hero = h.loadoutID
+			}
+		}
+	}
+	if tierV == 0 || hero == 0 {
+		t.Fatal("no ship to test with")
+	}
+	for name, ships := range map[string][]int32{
+		"modules owned through a tier V ship": {jutland, tierV},
+		"a hero that fits its own briefings":  {hero},
+	} {
+		database := useTempMmogPlayerStateDB(t)
+		const pid = "00000000000000000000000000000002"
+		if err := seedMmogPlayerState(database, pid); err != nil {
+			t.Fatal(err)
+		}
+		tx, err := database.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ship := range ships {
+			if err := grantUnlockedShipLoadout(tx, pid, ship); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		told := 0
+		get, push := string(buildMmogPlayerGetPayload(pid)), string(buildMmogPushInventoryPayload(pid))
+		owned := map[int32]bool{}
+		for _, id := range clientOwnedItemIDs(pid) {
+			if !isOfficerBriefing(id) {
+				continue
+			}
+			owned[id] = true
+			told++
+			for frame, payload := range map[string]string{"YA_PlayerGet": get, "YA_PushInventory": push} {
+				if countWireStringField(payload, "ItemID", strconv.Itoa(int(id))) != 1 {
+					t.Errorf("%s: briefing %d is owned but not once in %s", name, id, frame)
+				}
+			}
+		}
+		if told == 0 {
+			t.Errorf("%s: no briefing owned", name)
+		}
+		if name == "modules owned through a tier V ship" && !owned[retaliator] {
+			t.Errorf("%s: Retaliator not owned", name)
+		}
+		if name != "modules owned through a tier V ship" {
+			continue
+		}
+		// Fitted on a ship, it is stored (the ownership check, enforced) and
+		// goes to the battle server.
+		req := protocol.AppendStringField(nil, "RT", "YA_UpdateShipLoadout")
+		req = protocol.AppendInt32Field(req, "ShipID", tierV)
+		req = protocol.AppendInt32Field(req, "PerkCom", retaliator)
+		if err := persistUpdateShipLoadout(database, pid, protocol.AppendRootEnd(req)); err != nil {
+			t.Fatal(err)
+		}
+		loadouts, err := loadPersistedShipLoadouts(database, pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := formatBattleLoadout("id", pid, loadouts[tierV]); !strings.Contains(text, "perks="+strconv.Itoa(int(retaliator))+",") {
+			t.Errorf("the battle server is not given the equipped briefing:\n%s", text)
+		}
+	}
+}
+
+// Issue #9: an empty officer slot is -1, like every other empty slot.
+func TestEmptyOfficerSlotsAreMinusOne(t *testing.T) {
+	database := useTempMmogPlayerStateDB(t)
+	const pid = "00000000000000000000000000000003"
+	if err := seedMmogPlayerState(database, pid); err != nil {
+		t.Fatal(err)
+	}
+	buildMmogPlayerGetPayload(pid) // seeds the starter fleet
+	var rows, zeros int
+	if err := database.QueryRow(`SELECT COUNT(*), COALESCE(SUM(perk_com_id=0 OR perk_weapon_id=0 OR perk_navigation_id=0 OR perk_engineer_id=0),0)
+		FROM player_ship_loadouts WHERE user_id=?`, pid).Scan(&rows, &zeros); err != nil {
+		t.Fatal(err)
+	}
+	if rows == 0 || zeros != 0 {
+		t.Errorf("%d starter loadouts, %d with an officer slot stored as 0", rows, zeros)
+	}
+	// A row stored as 0 before the fix still goes out as -1.
+	payload := string(buildMmogPlayerGetPayload(pid))
+	for _, field := range []string{"perkCom", "perkWeapon", "perkNavigation", "perkEngineer"} {
+		if n := countWireStringField(payload, field, "0"); n != 0 {
+			t.Errorf("%s sent as 0 %d times", field, n)
 		}
 	}
 }

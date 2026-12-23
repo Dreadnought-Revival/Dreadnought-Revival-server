@@ -2221,10 +2221,10 @@ func appendMmogShipLoadoutFields(b []byte, stack []int, playerPID string, loadou
 	b = protocol.AppendStringField(b, "abilitySecondary", strconv.Itoa(int(loadout.abilityItemID(1))))
 	b = protocol.AppendStringField(b, "abilityPerimeter", strconv.Itoa(int(loadout.abilityItemID(2))))
 	b = protocol.AppendStringField(b, "abilityInternal", strconv.Itoa(int(loadout.abilityItemID(3))))
-	b = protocol.AppendStringField(b, "perkCom", strconv.Itoa(int(loadout.perkItemID(0))))
-	b = protocol.AppendStringField(b, "perkWeapon", strconv.Itoa(int(loadout.perkItemID(1))))
-	b = protocol.AppendStringField(b, "perkNavigation", strconv.Itoa(int(loadout.perkItemID(2))))
-	b = protocol.AppendStringField(b, "perkEngineer", strconv.Itoa(int(loadout.perkItemID(3))))
+	b = protocol.AppendStringField(b, "perkCom", strconv.Itoa(int(perkSlotValue(loadout.perkItemID(0)))))
+	b = protocol.AppendStringField(b, "perkWeapon", strconv.Itoa(int(perkSlotValue(loadout.perkItemID(1)))))
+	b = protocol.AppendStringField(b, "perkNavigation", strconv.Itoa(int(perkSlotValue(loadout.perkItemID(2)))))
+	b = protocol.AppendStringField(b, "perkEngineer", strconv.Itoa(int(perkSlotValue(loadout.perkItemID(3)))))
 	b = protocol.AppendInt32Field(b, "m_primaryWeaponItemId", loadout.weaponPrimaryItemID())
 	b = protocol.AppendInt32Field(b, "m_secondaryWeaponItemId", loadout.weaponSecondaryItemID())
 	b, stack = protocol.AppendInt32ArrayField(b, stack, "m_weaponIDs", loadout.weaponIDs())
@@ -5082,6 +5082,28 @@ func buildMmogPlayerPurchasesPayloadForPlayer(playerPID string) []byte {
 //	otherwise prerequisites decide
 func clientOwnedItemIDs(playerPID string) []int32 {
 	seen := map[int32]bool{}
+	for _, id := range ownedGearIDs(playerPID) {
+		seen[id] = true
+	}
+	// Officer briefings come with the ships that unlock them, and count on
+	// every ship (officer_briefings.go). The same list goes into the
+	// inventory, which is where the briefing selection reads it.
+	for _, id := range officerBriefingsOwnedThroughShips(playerPID) {
+		seen[id] = true
+	}
+	out := make([]int32, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// ownedGearIDs is every purchase row and every owned ship with its fitted
+// defaults: clientOwnedItemIDs without the briefings a ship unlocks, which
+// are counted from this (officerBriefingsOwnedThroughShips).
+func ownedGearIDs(playerPID string) []int32 {
+	seen := map[int32]bool{}
 	var out []int32
 	add := func(id int32) {
 		if id > 0 && !seen[id] {
@@ -5151,11 +5173,6 @@ func clientOwnedItemIDs(playerPID string) []int32 {
 			}
 			add(inflated)
 		}
-	}
-	// Officer briefings come with the ships that unlock them, and count on
-	// every ship (officer_briefings.go).
-	for _, id := range officerBriefingsOwnedThroughShips(playerPID) {
-		add(id)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out

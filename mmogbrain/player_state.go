@@ -339,7 +339,7 @@ func seedPersistedLoadout(exec sqlExecer, playerPID string, loadout mmogShipLoad
 	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		playerPID, loadout.loadoutID(), loadout.entryID(), loadout.precastLoadoutID, loadout.ship.id, loadout.loadoutIndex, loadout.loadoutName, loadout.position, boolToInt(loadout.active),
 		loadout.weaponPrimaryItemID(), loadout.weaponSecondaryItemID(), loadout.abilityItemID(0), loadout.abilityItemID(1), loadout.abilityItemID(2), loadout.abilityItemID(3),
-		loadout.perkItemID(0), loadout.perkItemID(1), loadout.perkItemID(2), loadout.perkItemID(3)); err != nil {
+		perkSlotValue(loadout.perkItemID(0)), perkSlotValue(loadout.perkItemID(1)), perkSlotValue(loadout.perkItemID(2)), perkSlotValue(loadout.perkItemID(3))); err != nil {
 		return fmt.Errorf("seed player_ship_loadouts: %w", err)
 	}
 	return nil
