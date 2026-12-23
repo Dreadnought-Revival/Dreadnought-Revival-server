@@ -171,7 +171,7 @@ func VanityItemIsPlayerFacing(v VanityItem) bool { return VanityItemIsSold(v) }
 // VanityItemIsWithdrawn reports a cosmetic the store no longer offers because
 // the game's own data is unfinished. It changes the offers only:
 // VanityItemIsSold (and so VanityItemIsPlayerFacing) stays true, so an owner
-// keeps it, can wear it, and it is not refunded as unwearable.
+// keeps it and can wear it. mmogbrain refunds what was paid for it.
 //
 // Added 2026-12-23:
 //   - ThemedShips/.../DreadnoughtH_001 ("DreadH", 352256404-7): sold for Heavy

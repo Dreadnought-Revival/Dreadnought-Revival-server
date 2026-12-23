@@ -12,13 +12,8 @@ import (
 //
 // A new purchase grants them like any content. Somebody who already owns what
 // the bundle used to hold keeps seeing it as owned, with or without them
-// (marketBundleCatalogSeeds). Giving them to earlier buyers is switched off
-// until the operator decides.
-
-// grantBundleExtrasToPastBuyers: set to true (and deploy mmogbrain) to give
-// every earlier bundle buyer the items added to that bundle. It runs at every
-// start and adds only what is missing.
-const grantBundleExtrasToPastBuyers = false
+// (marketBundleCatalogSeeds). Earlier buyers are given them at startup
+// (grantPastBundleExtras; operator 2026-12-23).
 
 // extraItems is the item ids of the bundle's extras.
 func (b marketBundle) extraItems() []int32 {
@@ -56,13 +51,6 @@ func bundleMarkers(b marketBundle) []int32 {
 		}
 	}
 	return out
-}
-
-func grantPastBundleExtrasIfEnabled(database *sql.DB) (players, items int) {
-	if !grantBundleExtrasToPastBuyers {
-		return 0, 0
-	}
-	return grantPastBundleExtras(database)
 }
 
 // grantPastBundleExtras records each bundle's extras for the players who

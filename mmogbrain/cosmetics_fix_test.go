@@ -54,12 +54,16 @@ func TestWithdrawnCosmeticsAreOfferedToOwnersOnly(t *testing.T) {
 			t.Errorf("%d: owner's offer found=%v owned=%v", id, found, asOwned)
 		}
 	}
-	// An owner keeps it and can fit it, and is not refunded.
+	// An owner is refunded, once, and keeps it and can fit it.
 	if _, err := database.Exec(`INSERT INTO player_purchases(user_id,item_id,item_type,price_paid,currency) VALUES(?,?,'vanity',100,'SP_regular')`, cosmeticsTestPID, akkoro); err != nil {
 		t.Fatal(err)
 	}
+	before := premium(t, cosmeticsTestPID)
+	if n := refundFreeCosmeticPurchases(database); n != 1 || premium(t, cosmeticsTestPID) != before+100 {
+		t.Errorf("%d refunded, GP %d -> %d", n, before, premium(t, cosmeticsTestPID))
+	}
 	if n := refundFreeCosmeticPurchases(database); n != 0 {
-		t.Errorf("%d refunded", n)
+		t.Errorf("%d refunded twice", n)
 	}
 	if !ownedItemSet(cosmeticsTestPID)[akkoro] {
 		t.Error("owner lost the withdrawn part")
@@ -193,11 +197,6 @@ func TestBundleExtrasAndPastBuyers(t *testing.T) {
 	}
 	if s := seed(); !s.owned || len(s.offerItemIDs) != all-1 {
 		t.Errorf("earlier buyer: owned=%v items=%d, want owned with %d", s.owned, len(s.offerItemIDs), all-1)
-	}
-	if !grantBundleExtrasToPastBuyers {
-		if p, n := grantPastBundleExtrasIfEnabled(database); p != 0 || n != 0 {
-			t.Errorf("switched off, granted %d to %d", n, p)
-		}
 	}
 	if p, n := grantPastBundleExtras(database); p != 1 || n != 1 {
 		t.Errorf("granted %d items to %d players, want 1 to 1", n, p)

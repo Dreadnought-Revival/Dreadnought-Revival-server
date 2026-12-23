@@ -78,9 +78,9 @@ func main() {
 	loadTuneApplySlots()                                   // which slots the apply reply carries (tune_apply_slots.go)
 	loadPlayerClocks()                                     // launcher-reported clocks (player_clock.go)
 	if n := refundFreeCosmeticPurchases(database); n > 0 { // vanity_ownership.go
-		log.WithField("purchases", n).Info("cosmetics: refunded purchases of free cosmetics")
+		log.WithField("purchases", n).Info("cosmetics: refunded purchases of free or withdrawn cosmetics")
 	}
-	if players, items := grantPastBundleExtrasIfEnabled(database); items > 0 { // bundle_extras.go
+	if players, items := grantPastBundleExtras(database); items > 0 { // bundle_extras.go
 		log.WithFields(logrus.Fields{"players": players, "items": items}).Info("market: granted past bundle buyers their added items")
 	}
 	defer func() {

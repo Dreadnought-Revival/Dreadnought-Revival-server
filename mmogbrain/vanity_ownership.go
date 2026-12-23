@@ -384,8 +384,10 @@ func clientVanityItemIDs(playerPID string) []int32 {
 // were always meant to be free (VanityItemIsFree): the rule existed but was
 // never applied, so the store sold them -- 67 purchases at 100 GP by
 // 2026-10-06, default eyes, scars and tints among them. Also for captain items
-// no captain can wear (isUnwearableCaptainItem), which the store sold too. Each refunded row is
-// kept (the item stays owned; it is free anyway) with its price for the
+// no captain can wear (isUnwearableCaptainItem), which the store sold too, and
+// for the unfinished ones the store no longer offers (VanityItemIsWithdrawn;
+// operator 2026-12-23: 78 purchases, 9,050 GP). Each refunded row is
+// kept (the item stays owned) with its price for the
 // record, its currency set to "refunded", which also makes this idempotent.
 // Runs at startup. Returns the rows refunded.
 func refundFreeCosmeticPurchases(database *sql.DB) int {
@@ -407,7 +409,8 @@ func refundFreeCosmeticPurchases(database *sql.DB) int {
 	var due []row
 	for rows.Next() {
 		var r row
-		if rows.Scan(&r.pid, &r.item, &r.currency, &r.price) == nil && (isFreeVanityItem(r.item) || isUnwearableCaptainItem(r.item)) {
+		if rows.Scan(&r.pid, &r.item, &r.currency, &r.price) == nil && (isFreeVanityItem(r.item) || isUnwearableCaptainItem(r.item) ||
+			dreadconfig.VanityItemIsWithdrawn(sharedGearID(r.item))) {
 			due = append(due, r)
 		}
 	}
@@ -433,7 +436,7 @@ func refundFreeCosmeticPurchases(database *sql.DB) int {
 		if tx.Commit() == nil {
 			refunded++
 			logrus.WithFields(logrus.Fields{"player": r.pid, "item": r.item, "gp": r.price}).
-				Info("cosmetics: refunded a purchase of a free cosmetic")
+				Info("cosmetics: refunded a purchase of a free or withdrawn cosmetic")
 		}
 	}
 	return refunded
