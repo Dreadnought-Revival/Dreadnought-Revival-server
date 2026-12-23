@@ -261,6 +261,9 @@ matchmaker can drive it unchanged:
 		LogTo:             os.Stderr,
 		EngineLogCmds:     *logCmds,
 		DefaultURLOptions: defaultURLOptions,
+		// How long an emptied battle server stays (default 60 s). Offline mode
+		// runs one at a time and shortens it, so the next match is not held up.
+		IdleStop: getenvDuration("DN_IDLE_STOP"),
 	})
 
 	apiSrv := &api.Server{

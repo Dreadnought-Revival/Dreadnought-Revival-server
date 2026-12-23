@@ -26,7 +26,7 @@ require (
 require (
 	github.com/Dreadnought-Revival/Dreadnought-Revival-server/shared v0.0.0
 	github.com/prometheus/client_golang v1.23.2
-	golang.org/x/sys v0.44.0 // indirect
+	golang.org/x/sys v0.44.0
 )
 
 replace github.com/Dreadnought-Revival/Dreadnought-Revival-server/shared => ../shared

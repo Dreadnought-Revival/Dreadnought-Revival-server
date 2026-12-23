@@ -398,6 +398,8 @@ func newRouter(h *handlers.Handler, secret []byte, adminKey, internalAPIKey stri
 	r.HandleFunc("/battle/bots", battleBotsHandler).Methods(http.MethodGet)
 	r.HandleFunc("/online", onlineHandler).Methods(http.MethodGet)
 	r.HandleFunc("/launcher/clock", launcherClockHandler).Methods(http.MethodPost)
+	// The player's own save, read only, for offline mode (save_export.go).
+	r.HandleFunc("/launcher/save", launcherSaveHandler).Methods(http.MethodGet)
 	// The launcher's upload of the game log after a session (client_logs.go).
 	r.HandleFunc("/launcher/log", launcherLogHandler).Methods(http.MethodPost)
 	// The same, in parts for a whole session's log (client_logs_chunked.go).

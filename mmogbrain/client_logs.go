@@ -17,6 +17,9 @@ package main
 // The session id and the account name in "Authorization: Session <uuid>,
 // <name>" stay: the operator wants them, and neither signs anyone in.
 //
+// Logs of offline games are marked offline=1 and kept apart
+// (client_logs_offline.go).
+//
 // Files live in <DB folder>/client-logs/<player>/; the client_logs table
 // (db/db.go) indexes them. Admins list and download them on the player page.
 //
@@ -84,6 +87,7 @@ var (
 
 func configureClientLogs(dbPath string) {
 	clientLogDir = filepath.Join(filepath.Dir(dbPath), "client-logs")
+	clientOfflineDir = filepath.Join(filepath.Dir(dbPath), "offline-logs")
 	if n, err := strconv.Atoi(os.Getenv("CLIENT_LOG_DAYS")); err == nil && n > 0 {
 		clientLogKeepDays = n
 	}
@@ -117,6 +121,8 @@ type clientLogMeta struct {
 	modified, exitCode, seconds int64
 	crashed, late               bool
 	version                     string
+	// offline: a log of an offline game (client_logs_offline.go).
+	offline bool
 }
 
 func parseClientLogMeta(r *http.Request) clientLogMeta {
@@ -128,7 +134,8 @@ func parseClientLogMeta(r *http.Request) clientLogMeta {
 		return def
 	}
 	m := clientLogMeta{modified: num("modified", 0), exitCode: num("exit", -1), seconds: num("seconds", 0),
-		crashed: q.Get("crashed") == "1", late: q.Get("late") == "1", version: q.Get("version")}
+		crashed: q.Get("crashed") == "1", late: q.Get("late") == "1", version: q.Get("version"),
+		offline: q.Get("offline") == "1"}
 	if m.seconds < 0 || m.seconds > 7*24*3600 {
 		m.seconds = 0
 	}
@@ -166,11 +173,11 @@ func launcherLogHandler(w http.ResponseWriter, r *http.Request) {
 	meta := parseClientLogMeta(r)
 
 	// A retry of a log already stored is answered as done.
-	if id, ok := clientLogStored(database, pid, meta.modified); ok {
-		writeLauncherLogReply(w, id, true)
+	if id, ok := meta.stored(database, pid); ok {
+		writeLauncherReply(w, id, true, meta.offline)
 		return
 	}
-	if !clientLogAllowUpload(w, database, pid, true) {
+	if !meta.allow(w, database, pid, true) {
 		return
 	}
 
@@ -182,19 +189,49 @@ func launcherLogHandler(w http.ResponseWriter, r *http.Request) {
 	raw = redactClientLog(raw)
 
 	rel := newClientLogRel(pid)
-	if err := writeClientLogFile(filepath.Join(clientLogDir, rel), raw); err != nil {
+	if err := writeClientLogFile(filepath.Join(meta.dir(), rel), raw); err != nil {
 		logrus.WithError(err).Warn("launcher log: could not save the file")
 		http.Error(w, `{"error":"could not save"}`, http.StatusInternalServerError)
 		return
 	}
-	id, err := insertClientLog(database, pid, meta, int64(len(raw)), rel)
+	id, err := meta.insert(database, pid, int64(len(raw)), rel)
 	if err != nil {
-		_ = os.Remove(filepath.Join(clientLogDir, rel))
+		_ = os.Remove(filepath.Join(meta.dir(), rel))
 		http.Error(w, `{"error":"could not save"}`, http.StatusInternalServerError)
 		return
 	}
 	pruneClientLogs(database)
-	writeLauncherLogReply(w, id, false)
+	writeLauncherReply(w, id, false, meta.offline)
+}
+
+// stored, allow, dir and insert pick the store an upload belongs to: the
+// online one, or the offline one.
+func (m clientLogMeta) stored(database *sql.DB, pid string) (int64, bool) {
+	if m.offline {
+		return clientOfflineStored(database, pid, offlineKindLog, "", m.modified)
+	}
+	return clientLogStored(database, pid, m.modified)
+}
+
+func (m clientLogMeta) allow(w http.ResponseWriter, database *sql.DB, pid string, gap bool) bool {
+	if m.offline {
+		return clientOfflineAllowUpload(w, database, pid, offlineKindLog, gap)
+	}
+	return clientLogAllowUpload(w, database, pid, gap)
+}
+
+func (m clientLogMeta) dir() string {
+	if m.offline {
+		return clientOfflineDir
+	}
+	return clientLogDir
+}
+
+func (m clientLogMeta) insert(database *sql.DB, pid string, bytes int64, rel string) (int64, error) {
+	if m.offline {
+		return insertClientOffline(database, pid, offlineKindLog, "", m, 1, bytes, rel)
+	}
+	return insertClientLog(database, pid, m, bytes, rel)
 }
 
 // clientLogStored is the row of a log this player already uploaded (same
@@ -223,6 +260,12 @@ func clientLogAllowUpload(w http.ResponseWriter, database *sql.DB, pid string, g
 	if !gap {
 		return true
 	}
+	return clientLogGap(w, pid)
+}
+
+// clientLogGap refuses a second upload under the same key within
+// clientLogMinGap.
+func clientLogGap(w http.ResponseWriter, pid string) bool {
 	clientLogMu.Lock()
 	defer clientLogMu.Unlock()
 	if last, ok := clientLogLast[pid]; ok && time.Since(last) < clientLogMinGap {
@@ -254,8 +297,14 @@ func insertClientLog(database *sql.DB, pid string, meta clientLogMeta, bytes int
 }
 
 func writeLauncherLogReply(w http.ResponseWriter, id int64, duplicate bool) {
+	writeLauncherReply(w, id, duplicate, false)
+}
+
+// writeLauncherReply echoes the offline mark: the launcher takes it as "this
+// server files offline uploads apart".
+func writeLauncherReply(w http.ResponseWriter, id int64, duplicate, offline bool) {
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = fmt.Fprintf(w, `{"ok":true,"id":%d,"duplicate":%t}`, id, duplicate)
+	_, _ = fmt.Fprintf(w, `{"ok":true,"id":%d,"duplicate":%t,"offline":%t}`, id, duplicate, offline)
 }
 
 // readClientLogBody is the decompressed log, or the HTTP status to refuse it with.
@@ -370,6 +419,7 @@ func pruneClientLogs(database *sql.DB) {
 		}
 		_, _ = database.Exec(`DELETE FROM client_logs WHERE id=?`, c.ID)
 	}
+	pruneClientOffline(database)
 }
 
 // clientLogPath is the file of a row's path, refusing anything that would

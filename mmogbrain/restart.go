@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -43,7 +42,7 @@ var (
 		return len(list), err
 	}
 	restartLaunchHelper = launchRestartHelper
-	restartExitSelf     = func() { _ = syscall.Kill(os.Getpid(), syscall.SIGTERM) }
+	restartExitSelf     = exitSelf // restart_unix.go
 	restartClock        = time.Now
 )
 
@@ -102,7 +101,7 @@ func restartHelperCmd(dir string, pid int) *exec.Cmd {
 	cmd := exec.Command("bash", "-c",
 		`while kill -0 "$0" 2>/dev/null; do sleep 1; done; exec bash `+restartScript, strconv.Itoa(pid))
 	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detachSession(cmd)
 	return cmd
 }
 

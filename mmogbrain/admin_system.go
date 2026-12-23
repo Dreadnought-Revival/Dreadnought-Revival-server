@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -188,12 +187,12 @@ func systemHost(dbFile string) map[string]any {
 	}
 	disks := []map[string]any{}
 	add := func(label, path string) {
-		var st syscall.Statfs_t
-		if err := syscall.Statfs(path, &st); err != nil {
+		total, free, err := diskSpace(path) // admin_disk_unix.go / admin_disk_windows.go
+		if err != nil {
 			disks = append(disks, map[string]any{"label": label, "error": "not readable"})
 			return
 		}
-		disks = append(disks, map[string]any{"label": label, "total": int64(st.Blocks) * int64(st.Bsize), "free": int64(st.Bavail) * int64(st.Bsize)})
+		disks = append(disks, map[string]any{"label": label, "total": total, "free": free})
 	}
 	if dbFile != "" {
 		add("Database disk", filepath.Dir(dbFile))

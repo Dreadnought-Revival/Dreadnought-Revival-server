@@ -148,14 +148,14 @@ func launcherLogPartHandler(w http.ResponseWriter, r *http.Request) {
 	// Already stored (a retry after the commit went through): tell the
 	// launcher it is done so it stops sending.
 	meta := parseClientLogMeta(r)
-	if stored, ok := clientLogStored(database, pid, meta.modified); ok {
-		writeLauncherLogReply(w, stored, true)
+	if stored, ok := meta.stored(database, pid); ok {
+		writeLauncherReply(w, stored, true, meta.offline)
 		return
 	}
 	dir := clientLogIncomingDir(pid, id)
 	if _, err := os.Stat(dir); err != nil {
 		// A new upload: the day limit, the number of unfinished ones.
-		if !clientLogAllowUpload(w, database, pid, false) {
+		if !meta.allow(w, database, pid, false) {
 			return
 		}
 		if uploads, _ := clientLogIncomingUsage(pid); uploads >= clientLogMaxIncoming {
@@ -184,7 +184,7 @@ func launcherLogPartHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go sweepClientLogIncoming()
-	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "part": n})
+	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "part": n, "offline": meta.offline})
 }
 
 // clientLogUnzipPart is a part's text, or the HTTP status to refuse it with.
@@ -274,9 +274,9 @@ func launcherLogCommitHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meta := parseClientLogMeta(r)
-	if stored, ok := clientLogStored(database, pid, meta.modified); ok {
+	if stored, ok := meta.stored(database, pid); ok {
 		_ = os.RemoveAll(clientLogIncomingDir(pid, id))
-		writeLauncherLogReply(w, stored, true)
+		writeLauncherReply(w, stored, true, meta.offline)
 		return
 	}
 	clientLogCommitMu.Lock()
@@ -318,24 +318,24 @@ func launcherLogCommitHandler(w http.ResponseWriter, r *http.Request) {
 
 	// After the parts check: a 409 must not use up the gap, the launcher
 	// sends the missing parts and commits again at once.
-	if !clientLogAllowUpload(w, database, pid, true) {
+	if !meta.allow(w, database, pid, true) {
 		return
 	}
 	rel := newClientLogRel(pid)
-	if err := joinClientLogParts(filepath.Join(clientLogDir, rel), files, count); err != nil {
+	if err := joinClientLogParts(filepath.Join(meta.dir(), rel), files, count); err != nil {
 		logrus.WithError(err).Warn("launcher log: could not join the parts")
 		http.Error(w, `{"error":"could not save"}`, http.StatusInternalServerError)
 		return
 	}
-	rowID, err := insertClientLog(database, pid, meta, raw, rel)
+	rowID, err := meta.insert(database, pid, raw, rel)
 	if err != nil {
-		_ = os.Remove(filepath.Join(clientLogDir, rel))
+		_ = os.Remove(filepath.Join(meta.dir(), rel))
 		http.Error(w, `{"error":"could not save"}`, http.StatusInternalServerError)
 		return
 	}
 	_ = os.RemoveAll(dir)
 	pruneClientLogs(database)
-	writeLauncherLogReply(w, rowID, false)
+	writeLauncherReply(w, rowID, false, meta.offline)
 }
 
 // joinClientLogParts writes the final log: the parts' gzip members one after

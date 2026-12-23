@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -289,7 +290,29 @@ func BuildArgs(cfg LaunchConfig, matchID string) []string {
 		args = append(args, "-LogCmds="+cfg.EngineLogCmds)
 	}
 	args = append(args, backendAddressArgs()...)
+	// DN_BIND_IP: the address the battle server's UDP port listens on (UE4's
+	// -MULTIHOME, the string is in the shipping binary). Offline mode sets
+	// 127.0.0.1 so a player's own host is not reachable from the network.
+	if ip := bindIP(); ip != "" {
+		args = append(args, "-MULTIHOME="+ip)
+	}
+	// DN_SAVED_DIR_SUFFIX: the engine's Saved folder of this host gets the
+	// suffix (-saveddirsuffix, in the shipping binary), so a battle server on a
+	// player's PC does not write into the folder of the player's own game.
+	if suffix := os.Getenv("DN_SAVED_DIR_SUFFIX"); savedDirSuffix.MatchString(suffix) {
+		args = append(args, "-saveddirsuffix="+suffix)
+	}
 	return append(args, cfg.ExtraArgs...)
+}
+
+var savedDirSuffix = regexp.MustCompile(`^[A-Za-z0-9]{1,32}$`)
+
+// bindIP returns DN_BIND_IP when it is an IP address, else "" (every address).
+func bindIP() string {
+	if ip := net.ParseIP(strings.TrimSpace(os.Getenv("DN_BIND_IP"))); ip != nil {
+		return ip.String()
+	}
+	return ""
 }
 
 // backendAddressArgs passes the gateway and Firmament addresses to the engine,
@@ -796,7 +819,7 @@ func (i *Instance) WaitReady(ctx context.Context) error {
 // this returns false even for a port the engine is actively using. Do not treat
 // a false result as "nothing is listening".
 func portExclusivelyHeld(port int) bool {
-	conn, err := net.ListenPacket("udp", fmt.Sprintf(":%d", port))
+	conn, err := net.ListenPacket("udp", net.JoinHostPort(bindIP(), strconv.Itoa(port)))
 	if err != nil {
 		return true
 	}

@@ -310,6 +310,16 @@
             if (r) download(r.name, r.blob);
           } }, 'Download .zip')]), 'No crash reports uploaded yet.'),
         el('div', { class: 'muted' }, 'When the game crashes it queues a Windows Error Report with a minidump (UE4Minidump.dmp) and its files; the launcher zips and uploads it, with the sign-in token and the Windows computer and user names overwritten by * (same length, so the dump still opens in a debugger). Open the .dmp in WinDbg or Visual Studio with DreadGame-Win64-Shipping.exe beside it.')),
+      section(`Offline mode logs, sent by the player (${fmt((P.client_offline_logs || []).length)})`,
+        table(['Uploaded', 'What', 'Session', 'Size', 'Launcher', ''], (P.client_offline_logs || []).map((o) => [when(o.uploaded_at),
+          chip(o.kind === 'crash' ? 'offline crash report' : 'offline game logs', o.kind === 'crash' ? 'warn' : 'good'),
+          o.seconds ? duration(o.seconds) : '—',
+          bytes(o.bytes) + (o.stored_bytes ? ' (' + bytes(o.stored_bytes) + ' stored)' : ''), o.launcher_version || '—',
+          !Admin.can('GET', '/client-offline-logs/{id}') ? el('span', { class: 'muted' }, 'admins only') : el('button', { class: 'btn small', type: 'button', title: o.name, onclick: async () => {
+            const r = await act(() => apiBlob('/client-offline-logs/' + o.id), msg(), 'Downloaded.');
+            if (r) download(r.name, r.blob);
+          } }, o.kind === 'crash' ? 'Download .zip' : 'Download')]), 'Nothing sent from offline games.'),
+        el('div', { class: 'muted' }, 'Sent only when the player presses "Send offline logs". One file holds the offline game\'s log and the logs of the server on their PC, without keys, packets, tokens and computer or user names. Kept apart from the online logs and crash reports: they are not counted with them.')),
     ];
   }
 

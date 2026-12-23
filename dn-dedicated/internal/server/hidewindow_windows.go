@@ -40,10 +40,23 @@ var (
 	procGetWindowThreadProcessID = user32.NewProc("GetWindowThreadProcessId")
 	procShowWindow               = user32.NewProc("ShowWindow")
 	procIsWindowVisible          = user32.NewProc("IsWindowVisible")
+	procSetWindowPos             = user32.NewProc("SetWindowPos")
 )
 
 // swHide is the SW_HIDE nCmdShow value.
 const swHide = 0
+
+// Offline mode runs this program inside Wine on a Linux player's desktop. There
+// (measured 2026-12-23 on GE-Proton under Xvfb, no window manager) the X window
+// stayed on screen after SW_HIDE although Windows reported it hidden, while a
+// move did reach it. So the window is moved far off screen as well; on Windows
+// moving a window that is about to be hidden changes nothing.
+const (
+	offScreen = -32000
+	// SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS: the
+	// last so a host busy loading cannot block the sweep.
+	swpMoveOnly = 0x0001 | 0x0004 | 0x0010 | 0x4000
+)
 
 // hideState carries the target pid into the enum callback and counts hits.
 //
@@ -63,6 +76,8 @@ var enumWindowsCallback = syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
 	_, _, _ = procGetWindowThreadProcessID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
 	if pid == hideState.pid {
 		if visible, _, _ := procIsWindowVisible.Call(hwnd); visible != 0 {
+			at := int32(offScreen)
+			_, _, _ = procSetWindowPos.Call(hwnd, 0, uintptr(at), uintptr(at), 0, 0, swpMoveOnly)
 			_, _, _ = procShowWindow.Call(hwnd, swHide)
 			hideState.hidden++
 		}

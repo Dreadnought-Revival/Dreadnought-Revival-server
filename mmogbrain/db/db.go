@@ -766,6 +766,24 @@ var migrations = []string{
 		CASE WHEN EXISTS (SELECT 1 FROM admin_audit a WHERE a.target=player_state.user_id
 			AND a.created_at BETWEEN datetime(player_state.updated_at,'-3 seconds') AND datetime(player_state.updated_at,'+3 seconds'))
 			THEN '' ELSE updated_at END)`,
+	// Logs and crash reports of offline games, sent by hand
+	// (client_logs_offline.go): kept apart from client_logs and client_crashes
+	// so that nothing counting those sees them. path is relative to the
+	// offline-logs folder.
+	`CREATE TABLE IF NOT EXISTS client_offline_logs (
+		id               INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id          TEXT NOT NULL,
+		uploaded_at      TEXT NOT NULL DEFAULT (datetime('now')),
+		kind             TEXT NOT NULL,
+		name             TEXT NOT NULL DEFAULT '',
+		log_modified     INTEGER NOT NULL DEFAULT 0,
+		seconds          INTEGER NOT NULL DEFAULT 0,
+		launcher_version TEXT NOT NULL DEFAULT '',
+		files            INTEGER NOT NULL DEFAULT 0,
+		bytes            INTEGER NOT NULL DEFAULT 0,
+		path             TEXT NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS client_offline_logs_user ON client_offline_logs(user_id, id)`,
 }
 
 func Open(path string) (*sql.DB, error) {

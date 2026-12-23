@@ -106,13 +106,14 @@ type clientCrashMeta struct {
 	modified, exitCode, seconds int64
 	onExit, late                bool
 	version                     string
+	offline                     bool
 }
 
 func parseClientCrashMeta(r *http.Request) (clientCrashMeta, bool) {
 	q := r.URL.Query()
 	lm := parseClientLogMeta(r)
 	m := clientCrashMeta{report: q.Get("report"), modified: lm.modified, exitCode: lm.exitCode, seconds: lm.seconds,
-		onExit: q.Get("on_exit") == "1", late: lm.late, version: lm.version}
+		onExit: q.Get("on_exit") == "1", late: lm.late, version: lm.version, offline: lm.offline}
 	return m, clientCrashReportName.MatchString(m.report) && !strings.Contains(m.report, "..")
 }
 
@@ -123,6 +124,22 @@ func clientCrashStored(database *sql.DB, pid, report string) (int64, bool) {
 		return 0, false
 	}
 	return id, true
+}
+
+// stored and allow pick the store a report belongs to: the online one, or the
+// offline one.
+func (m clientCrashMeta) stored(database *sql.DB, pid string) (int64, bool) {
+	if m.offline {
+		return clientOfflineStored(database, pid, offlineKindCrash, m.report, 0)
+	}
+	return clientCrashStored(database, pid, m.report)
+}
+
+func (m clientCrashMeta) allow(w http.ResponseWriter, database *sql.DB, pid string) bool {
+	if m.offline {
+		return clientOfflineAllowUpload(w, database, pid, offlineKindCrash, false)
+	}
+	return clientCrashAllowUpload(w, database, pid)
 }
 
 func clientCrashAllowUpload(w http.ResponseWriter, database *sql.DB, pid string) bool {
@@ -155,13 +172,13 @@ func launcherCrashPartHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"bad upload id, part number or report name"}`, http.StatusBadRequest)
 		return
 	}
-	if stored, ok := clientCrashStored(database, pid, meta.report); ok {
-		writeLauncherLogReply(w, stored, true)
+	if stored, ok := meta.stored(database, pid); ok {
+		writeLauncherReply(w, stored, true, meta.offline)
 		return
 	}
 	dir := clientCrashIncomingDir(pid, id)
 	if _, err := os.Stat(dir); err != nil {
-		if !clientCrashAllowUpload(w, database, pid) {
+		if !meta.allow(w, database, pid) {
 			return
 		}
 		if uploads, _ := clientLogIncomingUsage(pid); uploads >= clientLogMaxIncoming {
@@ -191,7 +208,7 @@ func launcherCrashPartHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go sweepClientLogIncoming()
-	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "part": n})
+	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "part": n, "offline": meta.offline})
 }
 
 // launcherCrashCommitHandler: POST /launcher/crash/commit?id=&parts=&report=&...
@@ -209,9 +226,9 @@ func launcherCrashCommitHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := clientCrashIncomingDir(pid, id)
-	if stored, ok := clientCrashStored(database, pid, meta.report); ok {
+	if stored, ok := meta.stored(database, pid); ok {
 		_ = os.RemoveAll(dir)
-		writeLauncherLogReply(w, stored, true)
+		writeLauncherReply(w, stored, true, meta.offline)
 		return
 	}
 	clientLogCommitMu.Lock()
@@ -248,10 +265,30 @@ func launcherCrashCommitHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rel := filepath.Join(pid, fmt.Sprintf("%s-%d.zip", time.Now().UTC().Format("20060102-150405"), time.Now().UnixNano()%1e6))
-	nFiles, unpacked, err := rewriteClientCrashZip(joined, filepath.Join(clientCrashDir, rel))
+	root := clientCrashDir
+	if meta.offline {
+		root = clientOfflineDir
+		if !meta.allow(w, database, pid) {
+			return
+		}
+	}
+	nFiles, unpacked, err := rewriteClientCrashZip(joined, filepath.Join(root, rel))
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusBadRequest)
+		return
+	}
+	if meta.offline {
+		lm := clientLogMeta{modified: meta.modified, seconds: meta.seconds, version: meta.version, offline: true}
+		rowID, err := insertClientOffline(database, pid, offlineKindCrash, meta.report, lm, int64(nFiles), unpacked, rel)
+		if err != nil {
+			_ = os.Remove(filepath.Join(root, rel))
+			http.Error(w, `{"error":"could not save"}`, http.StatusInternalServerError)
+			return
+		}
+		_ = os.RemoveAll(dir)
+		pruneClientCrashes(database)
+		writeLauncherReply(w, rowID, false, true)
 		return
 	}
 	res, err := database.Exec(`INSERT INTO client_crashes(user_id, report_name, report_time, exit_code, on_exit, seconds, late, launcher_version, files, bytes, path)
@@ -436,6 +473,7 @@ func pruneClientCrashes(database *sql.DB) {
 		}
 		_, _ = database.Exec(`DELETE FROM client_crashes WHERE id=?`, c.ID)
 	}
+	pruneClientOffline(database)
 }
 
 // clientCrashPath is the file of a row's path, refusing anything that would

@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const usage = `dn-dedicated - local headless Dreadnought dedicated server
@@ -97,6 +98,16 @@ func getenv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// getenvDuration reads a duration like "15s"; 0 (the built-in default) when
+// unset or not a positive duration.
+func getenvDuration(key string) time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(key)))
+	if err != nil || d < 0 {
+		return 0
+	}
+	return d
 }
 
 func getenvInt(key string, fallback int) int {

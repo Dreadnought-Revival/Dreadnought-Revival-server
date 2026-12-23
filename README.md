@@ -304,6 +304,25 @@ machine, the same login works from any PC.
 
 ---
 
+## Offline mode
+
+The launcher can run a copy of this server on the player's own PC, with bots,
+for when the server cannot be reached. `mmogbrain/cmd/offline-server` starts
+`mmogbrain` and `dn-dedicated` on 127.0.0.1 only, with certificates and keys
+made on that PC, and runs the battle server from a folder of links to the
+player's game, so the game folder is not changed.
+
+`scripts/build-offline-package.sh OUTPUT_DIR` builds the package (needs Go,
+mingw-w64 with g++, and clang). The launcher's release workflow runs it on the
+commit named in its `OFFLINE_REF`.
+
+`GET /launcher/save` gives a signed-in player a copy of their own save: game
+data only. It is read only and rate limited, and nothing accepts a save back.
+Logs a player sends from an offline game (`offline=1` on the log and crash
+uploads) are stored in `run/offline-logs`, apart from online logs and crash
+reports, with their own daily limit; the dashboard lists them on the player's
+page.
+
 ## Current state
 
 Working end to end: account registration and login, the hangar, the starter fleet with weapons/modules/officer slots, inventory, the market catalog (62 items), ship and captain customisation, career goal progression, the daily login bonus, matchmaking, and battle-server spawning.
