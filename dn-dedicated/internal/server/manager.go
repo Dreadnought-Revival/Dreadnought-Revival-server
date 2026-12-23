@@ -519,14 +519,15 @@ func (m *Manager) AtCapacity() bool {
 
 // DefaultMaxInstances sizes the cap from the machine as it is now:
 // hostMemoryBytes per battle server after reservedMemoryBytes for the rest of
-// the stack, and at most seven per six usable CPUs. 0 when memory cannot be
+// the stack, and at most three per two usable CPUs. 0 when memory cannot be
 // read (no cap).
 //
-// GUESS: seven hosts per six CPUs. Measured with all 12 hosts running on 12
-// CPUs (2026-12-23): 7.8 cores for the whole stack, 0.65 per host, while
-// players waited for a free one. So 14 hosts should use about 9.2 of the 12
-// cores and leave room for busy moments (operator: the container must not be
-// run at 100% CPU). It was one per CPU until then.
+// GUESS: three hosts per two CPUs. With 14 hosts running at 58 frames a second
+// the stack used 9.0 of 12 cores, 0.64 per host (2026-12-23). The mod now runs
+// hosts at the game's own server rate of 30, which took half the CPU in side by
+// side tests, so 18 hosts should use 6 to 7 of the 12 cores (operator: the
+// container must not be run at 100% CPU). With DN_HOST_MAX_FPS=0 set
+// DN_MAX_INSTANCES=14.
 func DefaultMaxInstances() int {
 	total := totalMemory()
 	if total <= 0 {
@@ -534,7 +535,7 @@ func DefaultMaxInstances() int {
 	}
 	n := int((total - reservedMemoryBytes) / hostMemoryBytes)
 	if cpus := cpuCount(); cpus > 0 {
-		n = min(n, max(cpus*7/6, 1))
+		n = min(n, max(cpus*3/2, 1))
 	}
 	if n < 1 {
 		n = 1

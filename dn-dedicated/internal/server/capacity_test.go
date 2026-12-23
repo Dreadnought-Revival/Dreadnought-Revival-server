@@ -32,7 +32,7 @@ func TestNoCapWhenZero(t *testing.T) {
 }
 
 // On this box: 16 GB gave (16 - 2) / 1.6 = 8; 32 GB gives 19 by memory, capped
-// at 14 by its 12 CPUs (2026-12-23).
+// at 18 by its 12 CPUs (2026-12-23).
 func TestDefaultMaxInstancesFromMemory(t *testing.T) {
 	total := totalMemoryBytes()
 	if total <= 0 {
@@ -124,14 +124,14 @@ func TestFixedCapIgnoresMemory(t *testing.T) {
 	}
 }
 
-// At most seven battle servers per six CPUs: 32 GB allows 19 by memory, 12
-// CPUs cap it at 14; CPUs added while running count at once.
+// At most three battle servers per two CPUs: 32 GB allows 19 by memory, 12
+// CPUs cap it at 18; CPUs added while running count at once.
 func TestAutoCapLimitedByCPUs(t *testing.T) {
 	m := NewManager(ManagerConfig{MaxInstances: AutoMaxInstances, LogTo: io.Discard})
 	for _, c := range []struct {
 		gb         float64
 		cpus, want int
-	}{{32, 12, 14}, {32, 14, 16}, {32, 16, 18}, {32, 32, 19}, {24, 16, 14}, {16, 12, 8}, {32, 1, 1}} {
+	}{{32, 12, 18}, {32, 10, 15}, {32, 16, 19}, {32, 32, 19}, {24, 16, 14}, {16, 12, 8}, {32, 1, 1}} {
 		fakeMemory(t, c.gb, 12)
 		fakeCPUs(t, c.cpus)
 		if got := m.MaxInstancesNow(); got != c.want {
