@@ -6910,6 +6910,11 @@ func buildMmogPurchasePayload(requestName string, playerPID string, payload []by
 	// always 1, as for every other offer; the balances are pushed after the
 	// reply (YA_RewardCurrencies ASSIGNS both), because the client itself only
 	// deducts the GP price.
+	if isContractTile(itemID) { // the GP PACKS tab's information tile
+		var balance int32
+		_ = database.QueryRow(`SELECT soft_currency FROM player_state WHERE user_id=?`, pid).Scan(&balance)
+		return reply("failed", "not for sale: contracts pay this GP", 0, balance)
+	}
 	if pack, ok := creditPackByID(itemID); ok {
 		quantity = 1
 		currency = mmogCurrencyPremium

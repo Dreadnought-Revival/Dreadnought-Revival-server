@@ -45,6 +45,8 @@ TEMPLATES = {g: os.path.join(GAME, "Content", "Generic", "Captain", "CharacterTe
 # GUESS: which picture the original store showed on a credit pack is not known;
 # this is the client's large credits icon.
 CREDITS_ICON = "/Game/UserInterface/Textures/Generic/UI_Generic_Icon_Credits_Large"
+# The GP PACKS tab's information tile (mmogbrain/contract_tile.go).
+GP_ICON = "/Game/UserInterface/Textures/Generic/UI_Generic_Icon_GP_Large"
 
 
 # Heroes whose blueprint names no icon of its own (Jerina: no m_highResIcon,
@@ -250,10 +252,11 @@ def main():
         print(item_id, entry.get("name", {}).get("en"), entry.get("image"))
     # The CREDIT PACKS tiles (mmogbrain/credit_packs.go): the client draws a
     # picture by URL for them, so its own credits icon is served as one.
-    path, name = asset_file(CREDITS_ICON)
-    decoded = decode_texture(path)
-    if decoded:
-        write_png(os.path.join(OUT_IMG, name + ".png"), *centred(512, 320, *decoded))
+    for icon in (CREDITS_ICON, GP_ICON):
+        path, name = asset_file(icon)
+        decoded = decode_texture(path)
+        if decoded:
+            write_png(os.path.join(OUT_IMG, name + ".png"), *centred(512, 320, *decoded))
     strings = {name: localized(key) for name, key in STRINGS.items() if localized(key)}
     write_vanity(localized)
     with open(OUT_JSON, "w") as f:

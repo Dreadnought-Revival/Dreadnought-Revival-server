@@ -131,6 +131,7 @@ func gatewayBootstrapPayload(playerID string, requestedCatalog string, playerDat
 		bundles := gatewayMarketEntities(gatewayBundleCatalogSeeds(playerID), playerDataReady)
 		// And the credit packs, where the client reads their amounts.
 		bundles = append(bundles, creditPackIndex(playerDataReady)...)
+		bundles = append(bundles, contractTileIndex(playerDataReady)...)
 		payload["Bundles"] = bundles
 		payload["bundles"] = bundles
 		// The bundle index (0x142a5dd80 via 0x142a61be0) reads the response
@@ -167,6 +168,7 @@ func gatewayRequestedCatalogCollection(playerID string, requestedCatalog string,
 			entities = gatewayBundleListing(playerID, playerDataReady)
 		}
 		entities = append(entities, creditPackEntities(playerDataReady)...)
+		entities = append(entities, contractTileEntities(playerDataReady)...) // GP PACKS tab
 		return map[string]any{
 			"entities":    entities,
 			"Items":       []any{},
