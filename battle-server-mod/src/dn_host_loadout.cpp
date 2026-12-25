@@ -7242,6 +7242,176 @@ static void ExtendBotList(uint8_t *gm, int size) {
        size, n, total, groups, *(int32_t *)(gm + OFF_GM_MAX_SPAWNS_PER_CLASS));
 }
 
+// ---------------------------------------------------------------------------
+// The bot ship left behind in orbit (2026-12-26)
+//
+// Player report 2026-12-25: an NPC ship far outside the map for a whole TDM
+// match. In 119 of 209 TDM matches the first bot stayed in the orbit area
+// (z about -430,000), and in all 114 where its team was cut within a second
+// of its spawn. Read in the exe:
+//   - The fill (0x381FA0, from 0x3678F0) gives every bot list entry up to the
+//     target a player state (slot gm+0x9A0[i]); 0x3678F0 sets both targets to
+//     the full team size, players not subtracted.
+//   - The game mode's timer then queues ONE ship a second in the scene manager
+//     (0x3822F0 -> 0x374550; the queue place goes to gm+0x990[i]). The ship
+//     itself spawns later, in the scene manager's own tick (0x2693A0).
+//   - The balance below ran in the same tick, right after that. Its trim
+//     (0x36AC10) takes the team's first live entry, finds no ship to blow up,
+//     removes the player state -- and the queued ship spawns all the same.
+//   - The drop from orbit (0x3836F0) walks the slots, so that ship stays.
+// A trim between the first spawn and the drop (a player joining late) also
+// leaves ships behind (host logs: 27 of 52 such matches, against 787 of
+// 2,063). THEORY for why: the trim's damage does nothing before the match.
+// So: the fill gets the right number at once (HookFillBotTeams), and the
+// balance waits while a trim would leave a ship behind (BotTrimMustWait).
+#define RVA_FILL_BOT_TEAMS 0x381FA0  // .pdata 0x381FA0, chained to 0x3822C1
+#define OFF_GM_NPC_SCENE_INDEX 0x990 // TArray<int32>: scene manager entry per bot list entry, -1 = none yet
+#define OFF_SCENE_NPC_SPAWNED 0x88   // byte in the scene entry: 0 = queued, ship not spawned (0x2693A0, 0x259650)
+typedef void(__fastcall *tFillBotTeams)(void *gm, uint8_t notify);
+static tFillBotTeams g_origFillBotTeams = nullptr;
+static void *g_botsSetUp = nullptr; // the game mode whose bots 0x3678F0 has set up
+
+// Bots a side should have: its size less the humans on it.
+static int WantedBots(int size, int team, int humans) {
+  int want = size - humans;
+  return want < 0 || !HostTeamAI(team) ? 0 : want; // !HostTeamAI: a custom room side without AI fill
+}
+
+static bool BotMatchRunning(uint8_t *gm) {
+  uint8_t *gs = IsReadable(gm + OFF_GM_GAMESTATE, 8) ? *(uint8_t **)(gm + OFF_GM_GAMESTATE) : nullptr;
+  return gs && IsReadable(gs + OFF_GS_MATCH_RUNNING, 1) && gs[OFF_GS_MATCH_RUNNING];
+}
+
+// Live bots of a team (list entries whose slot holds a player state), and how
+// many of them have a ship queued that has not spawned yet.
+static int LiveBots(uint8_t *gm, int team, int *queued) {
+  *queued = 0;
+  int count = *(int32_t *)(gm + OFF_GM_NPC_COUNT);
+  uint8_t *list = *(uint8_t **)(gm + OFF_GM_NPC_LIST);
+  uint8_t *slots = *(uint8_t **)(gm + OFF_GM_NPC_SLOTS);
+  int nSlots = *(int32_t *)(gm + OFF_GM_NPC_SLOTS + 8);
+  if (count <= 0 || count > NPC_LIST_LIMIT || nSlots <= 0 || nSlots > NPC_LIST_LIMIT ||
+      !IsReadable(list, (size_t)count * NPC_ENTRY_SIZE) || !IsReadable(slots, (size_t)nSlots * 8))
+    return 0;
+  int32_t *idx = *(int32_t **)(gm + OFF_GM_NPC_SCENE_INDEX);
+  int nIdx = *(int32_t *)(gm + OFF_GM_NPC_SCENE_INDEX + 8);
+  if (nIdx <= 0 || nIdx > NPC_LIST_LIMIT || !IsReadable(idx, (size_t)nIdx * 4))
+    nIdx = 0;
+  uint8_t *sm = (uint8_t *)((tGetSceneManager)(g_base + RVA_COMBAT_SCENE_MANAGER))();
+  uint8_t *scene = nullptr;
+  int nScene = 0;
+  if (sm && IsReadable(sm + OFF_SCENE_NPCS, 16)) {
+    scene = *(uint8_t **)(sm + OFF_SCENE_NPCS);
+    nScene = *(int32_t *)(sm + OFF_SCENE_NPCS_COUNT);
+    if (nScene <= 0 || nScene > 4096 || !IsReadable(scene, (size_t)nScene * NPC_SPAWN_SIZE))
+      nScene = 0;
+  }
+  int live = 0;
+  for (int i = 0; i < count && i < nSlots; ++i) {
+    if (list[(size_t)i * NPC_ENTRY_SIZE + 8] != team ||
+        !((tWeakGet)(g_base + RVA_WEAK_PTR_GET))(slots + (size_t)i * 8))
+      continue;
+    ++live;
+    if (i < nIdx && idx[i] >= 0 && idx[i] < nScene &&
+        !scene[(size_t)idx[i] * NPC_SPAWN_SIZE + OFF_SCENE_NPC_SPAWNED])
+      ++*queued;
+  }
+  return live;
+}
+
+// True while cutting a team to `want` bots would leave a ship behind: before
+// the match runs (the ships are in orbit), or for a moment while one of the
+// team's ships is queued. The second wait is capped at 10 s, so a ship that
+// never spawns cannot keep a surplus bot for good.
+static bool BotTrimMustWait(uint8_t *gm, int team, int want) {
+  static void *s_gm = nullptr;
+  static DWORD s_since[3];
+  static bool s_told[3];
+  if (s_gm != gm) {
+    s_gm = gm;
+    memset(s_since, 0, sizeof s_since);
+    memset(s_told, 0, sizeof s_told);
+  }
+  int queued = 0;
+  int live = LiveBots(gm, team, &queued);
+  if (live <= want) { // nothing to cut
+    s_since[team] = 0;
+    return false;
+  }
+  if (!BotMatchRunning(gm)) {
+    if (!s_told[team]) {
+      s_told[team] = true;
+      Logf("bot balance: team %d has %d bots and needs %d; the surplus goes when the match starts, not in orbit", team,
+           live, want);
+    }
+    return true;
+  }
+  if (!queued) {
+    s_since[team] = 0;
+    return false;
+  }
+  DWORD now = GetTickCount();
+  if (!s_since[team])
+    s_since[team] = now ? now : 1;
+  return now - s_since[team] < 10000;
+}
+
+// Before the game fills the teams: targets of size - humans instead of the
+// full size, so no bot is made only to be cut a moment later. It only lowers a
+// target, and never below the bots the team has, so it never causes a trim;
+// the balance's own calls arrive with the right target and pass unchanged.
+static void __fastcall HookFillBotTeams(void *gameMode, uint8_t notify) {
+  uint8_t *gm = (uint8_t *)gameMode;
+  __try {
+    if (IsReadable(gm + OFF_GM_ENABLE_SPAWN_AI, 1) && gm[OFF_GM_ENABLE_SPAWN_AI] && IsReadable(gm + OFF_GM_GAMESTATE, 8)) {
+      uint8_t *gs = *(uint8_t **)(gm + OFF_GM_GAMESTATE);
+      uint8_t **arr = nullptr;
+      int count = 0;
+      if (gs && IsReadable(gs + OFF_GS_PLAYER_ARRAY, 16)) {
+        arr = *(uint8_t ***)(gs + OFF_GS_PLAYER_ARRAY);
+        count = *(int32_t *)(gs + OFF_GS_PLAYER_ARRAY + 8);
+        if (count <= 0 || count > 256 || !IsReadable(arr, (size_t)count * 8))
+          count = 0;
+      }
+      int humans[3] = {0, 0, 0};
+      for (int i = 0; i < count; ++i) {
+        uint8_t *pri = arr[i];
+        if (!IsReadable(pri, OFF_PRI_TEAM + 1))
+          continue;
+        uint8_t *pc = *(uint8_t **)(pri + OFF_ACTOR_OWNER);
+        if (!IsReadable(pc, OFF_PC_NETCONNECTION + 8) || !ClassChainContains((UObjectMin *)pc, "PlayerController") ||
+            !*(void **)(pc + OFF_PC_NETCONNECTION))
+          continue;
+        int t = pri[OFF_PRI_TEAM];
+        if (t == 1 || t == 2)
+          ++humans[t];
+      }
+      int size = *(int32_t *)(gm + OFF_GM_TEAM_SIZE);
+      int forced = HostTeamSizeOverride();
+      for (int team = 1; team <= 2 && size > 0; ++team) {
+        int32_t *target = (int32_t *)(gm + OFF_GM_AI_TARGET_T1 + (team - 1) * 4);
+        if (*target <= 0)
+          continue;
+        g_botsSetUp = gm;
+        if (forced <= 0 && !humans[team]) // the balance's old rule: only sides with humans
+          continue;
+        int queued = 0;
+        int want = WantedBots(size, team, humans[team]), live = LiveBots(gm, team, &queued);
+        if (want < live)
+          want = live;
+        if (*target > want) {
+          Logf("bot fill: %d human(s) on team %d; team size %d -> filling %d bots, not %d", humans[team], team, size, want,
+               *target);
+          *target = want;
+        }
+      }
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("bot fill: EXCEPTION 0x%08X before the fill", GetExceptionCode());
+  }
+  g_origFillBotTeams(gameMode, notify);
+}
+
 static void PruneDeparted(uint8_t **arr, int count);
 
 // Runs once a second on the game thread (HookGameModeTimer).
@@ -7356,18 +7526,15 @@ static void PlayersTick(uint8_t *gm) {
       }
       BotCensusTick(gm);
       int size = *(int32_t *)(gm + OFF_GM_TEAM_SIZE);
-      static void *s_botsSetUp = nullptr; // the game mode whose bots 0x3678F0 has set up
       for (int team = 1; team <= 2; ++team) {
         int target = *(int32_t *)(gm + OFF_GM_AI_TARGET_T1 + (team - 1) * 4); // +0x980, +0x984
         if (target > 0)
-          s_botsSetUp = gm;
-        int want = size - humansOnTeam[team];
-        if (want < 0 || !HostTeamAI(team)) // a custom room side without AI fill
-          want = 0;
+          g_botsSetUp = gm;
+        int want = WantedBots(size, team, humansOnTeam[team]);
         // Bots set up (0x3678F0 ran; before that a call would fill early).
         // The old rule reads that from target > 0, which a full side loses.
-        bool adjust = forced > 0 ? s_botsSetUp == gm : target > 0 && humansOnTeam[team] > 0;
-        if (size > 0 && adjust && target != want) {
+        bool adjust = forced > 0 ? g_botsSetUp == gm : target > 0 && humansOnTeam[team] > 0;
+        if (size > 0 && adjust && target != want && !BotTrimMustWait(gm, team, want)) {
           ((tSetTeamSizeAI)(g_base + RVA_SET_TEAM_SIZE_AI))(gm, team, want);
           Logf("bot balance: %d human(s) on team %d; team size %d -> team %d bots %d -> %d",
                humansOnTeam[team], team, size, team, target, want);
@@ -15559,6 +15726,8 @@ static DWORD WINAPI Startup(LPVOID) {
   InstallSwitchedHook("game-mode timer (bc ai, teams, names, bot balance)",
                       RVA_GAMEMODE_MP_TIMER, (void *)&HookGameModeTimer,
                       (void **)&g_origGameModeTimer);
+  InstallSwitchedHook("bot team fill (targets without the humans' places)", RVA_FILL_BOT_TEAMS,
+                      (void *)&HookFillBotTeams, (void **)&g_origFillBotTeams);
   // Off with dn_host_no_net_stats.txt / DN_HOST_NO_NET_STATS=1: the one hook
   // on the engine's per-frame network path. Drop the switch once a live
   // match has logged sensible "net:" lines.
