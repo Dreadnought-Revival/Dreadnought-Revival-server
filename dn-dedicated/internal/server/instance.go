@@ -1020,11 +1020,22 @@ func playerEvent(line string) (delta int, key string) {
 // applied, and players again joined ~2 s after the game mode started and got
 // no ships (a live Skybridge match, 21:56: InProgress 21:56:10, game mode
 // 21:56:15, joins 21:56:17). It only arms the fallback, like WaitingToStart.
-const gameModeStartedMarker = "m_enableSpawnAI 0 -> 1"
+//
+// The fallback was 15 s until 2026-12-26. That evening, with 16-18 hosts
+// running, some hosts took up to 43 s from WaitingToStart to their game mode,
+// the fallback let the players in first, and 20 matches of the day had such an
+// early join (1 in the three days before); one player reported "no ship
+// select". It is now a last resort: every host of 12-25 and 12-26 (2,260)
+// logged gameModeStartedMarker or, in Havoc, which has no bots line,
+// orbitReadyMarker.
+const (
+	gameModeStartedMarker = "m_enableSpawnAI 0 -> 1"
+	orbitReadyMarker      = "AYGameState_MP::OrbitLevelReady"
+)
 
 var (
 	gameModeSettle = 4 * time.Second
-	readyFallback  = 15 * time.Second
+	readyFallback  = 90 * time.Second
 )
 
 func (w *logWriter) readiness(line string) {
@@ -1038,7 +1049,7 @@ func (w *logWriter) readiness(line string) {
 			w.waitingSeen = true
 			time.AfterFunc(readyFallback, w.onReady)
 		}
-	case strings.Contains(line, gameModeStartedMarker):
+	case strings.Contains(line, gameModeStartedMarker), strings.Contains(line, orbitReadyMarker):
 		if !w.gameModeSeen {
 			w.gameModeSeen = true
 			time.AfterFunc(gameModeSettle, w.onReady)

@@ -12,7 +12,7 @@ import (
 // pick (13-19% of such joins, 4% once the game mode had run 3+ s).
 func TestReadyWaitsForTheGameMode(t *testing.T) {
 	gameModeSettle, readyFallback = 50*time.Millisecond, 400*time.Millisecond
-	defer func() { gameModeSettle, readyFallback = 4*time.Second, 15*time.Second }()
+	defer func() { gameModeSettle, readyFallback = 4*time.Second, 90*time.Second }()
 
 	var fired atomic.Int32
 	var out bytes.Buffer
@@ -46,6 +46,19 @@ func TestReadyWaitsForTheGameMode(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if fired2.Load() == 0 {
 		t.Fatal("the fallback never made the host ready")
+	}
+
+	// Havoc has no game-mode line: the orbit level counts instead, long before
+	// the fallback.
+	var fired4 atomic.Int32
+	w4 := newLogWriter(&out, nil, "abcdef04", false, func() { fired4.Add(1) })
+	if _, err := w4.Write([]byte("LogGameMode: Match State Changed from EnteringMap to WaitingToStart\n" +
+		"LogYGameState_MP: AYGameState_MP::OrbitLevelReady: Deactivating High Priority Async Loading\n")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if fired4.Load() == 0 {
+		t.Fatal("not ready after the orbit level was")
 	}
 
 	// The usual case: InProgress printed in the same instant as
