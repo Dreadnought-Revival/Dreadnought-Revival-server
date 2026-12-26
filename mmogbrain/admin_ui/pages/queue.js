@@ -38,7 +38,7 @@
     const entries = d.entries || [];
     $('quEntries').replaceChildren(table(['Player', 'Mode', 'Fleet', 'Squad', 'Status', 'Waiting'],
       entries.map((e) => [playerLink(e.pid, e.name), modeName(e.mode), fleetName(e.fleet_type),
-        e.party ? chip(`squad of ${e.party_size}`) : 'solo',
+        e.party ? chip(`${e.party.startsWith('pool:') ? 'pool' : 'squad'} of ${e.party_size}`) : 'solo',
         e.status === 'waiting' ? chip('waiting') : chip('being placed', 'warn'),
         el('span', { title: e.since }, ago(e.since))]), 'Nobody is in the queue.'));
 

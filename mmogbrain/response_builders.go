@@ -373,14 +373,23 @@ func buildMmogEnterMatchmakingPayload(requestName string, playerPID string, payl
 		}
 		// The player's /pvp-only or /pvp choice (queue_prefs.go).
 		pvpOnly := queueEntryPvPOnly(database, pid, gameMode)
-		_, _ = database.Exec(`DELETE FROM queue_entries WHERE user_id=? AND status='waiting'`, pid)
-		if _, err := database.Exec(`INSERT INTO queue_entries(id,user_id,game_mode,tier_min,tier_max,fleet_type,status,pvp_only) VALUES(?,?,?,?,?,?,'waiting',?)`,
-			entryID, pid, gameMode, tierMin, tierMax, fleetType, pvpOnly); err != nil {
+		// Their pool searches already: pressing Play too does not take them
+		// out of it. The lead of a pool queues everybody (player_pool.go).
+		if waiting := poolHubInstance.memberWaiting(pid); waiting.state == "waiting" {
+			return buildMmogMatchmakingPayload(requestName, waiting)
+		}
+		search, problem := poolHubInstance.search(pid, gameMode, fleetType)
+		if problem != "" {
+			return buildMmogMatchmakingErrorPayload(requestName, 2, "pool_too_big", problem)
+		}
+		if err := insertQueueEntries(database, entryID, append([]string{pid}, search.members...), queueEntryValues{
+			mode: gameMode, tierMin: tierMin, tierMax: tierMax, fleetType: fleetType, party: search.party, pvpOnly: pvpOnly}); err != nil {
 			return buildMmogMatchmakingErrorPayload(requestName, 2, "invalid_player", "queue insert failed")
 		}
+		poolHubInstance.searchStarted(pid, search, gameMode, fleetType)
 		logrus.WithFields(logrus.Fields{"pid": pid, "mode": gameMode, "fleet_type": fleetType, "fleet": fleetTypeName(fleetType),
 			"pvp_only": pvpOnly}).Info("matchmaking: player queued")
-		announceQueueStarted(gameMode, fleetType, 1, pvpOnly)
+		announceQueueStarted(gameMode, fleetType, 1+len(search.members), pvpOnly)
 	}
 
 	return buildMmogMatchmakingPayload(requestName, mmogMatchmakingStatus{

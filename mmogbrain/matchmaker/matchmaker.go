@@ -1102,7 +1102,7 @@ func (m *Matchmaker) formMatchOfSize(gameMode string, tierMin int, fleetType int
 	// longer fits. A party bigger than the match size may still start alone
 	// when it is the oldest -- it cannot be split.
 	var picked [][]queueEntry
-	total := 0
+	total, skipped := 0, false
 	for i, g := range groups {
 		if i == 0 && len(g) > size {
 			picked, total = [][]queueEntry{g}, len(g)
@@ -1111,31 +1111,25 @@ func (m *Matchmaker) formMatchOfSize(gameMode string, tierMin int, fleetType int
 		if total+len(g) <= size {
 			picked = append(picked, g)
 			total += len(g)
+		} else {
+			skipped = true
 		}
 		if total == size {
 			break
 		}
 	}
-	if total < size || total == 0 {
+	// Short of the size only because a squad or pool did not fit: whoever was
+	// picked starts now, and the group left over is the oldest next time. (10
+	// solo players and a pool of 8 are more than 16, so the size stayed 16 and
+	// neither would ever have started.)
+	if total == 0 || (total < size && !skipped) {
 		return nil
 	}
 	// Teams: PvP modes put each group on the smaller side (the old i%2+1
-	// alternation, for groups of one); co-op modes are all team 1.
+	// alternation, for groups of one), a pool's players one by one
+	// (pool_party.go); co-op modes are all team 1.
 	pvp := matchTeam(gameMode, 1) == 2
-	var entries []queueEntry
-	var teams []int
-	perTeam := map[int]int{}
-	for _, g := range picked {
-		team := 1
-		if pvp && perTeam[2] < perTeam[1] {
-			team = 2
-		}
-		for _, e := range g {
-			entries = append(entries, e)
-			teams = append(teams, team)
-		}
-		perTeam[team] += len(g)
-	}
+	entries, teams, perTeam := assignTeams(picked, pvp)
 	// A PvP-only match has no bots, so it needs players on both teams: a
 	// squad alone (or the oldest party over the size) waits for opponents.
 	if pvpOnly && (perTeam[1] == 0 || perTeam[2] == 0) {

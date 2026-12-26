@@ -37,7 +37,7 @@ func capturedUpdatePayload(t *testing.T) []byte {
 // hangar was stored -- not a weapon, not a module, not the ship's appearance.
 func TestUpdateShipLoadoutPersistsWhatTheClientSent(t *testing.T) {
 	database := useTempMmogPlayerStateDB(t)
-	const pid = "650dd79476a1484b8adcd01ac2f17354"
+	const pid = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
 	if err := seedMmogPlayerState(database, pid); err != nil {
 		t.Fatalf("seed player: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestUpdateShipLoadoutPersistsWhatTheClientSent(t *testing.T) {
 // officer briefing is still stored.
 func TestUpdateShipLoadoutKeepsAWeaponTheClientSendsEmpty(t *testing.T) {
 	database := useTempMmogPlayerStateDB(t)
-	const pid = "650dd79476a1484b8adcd01ac2f17354"
+	const pid = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
 	const agosta = 33489262
 	if err := seedMmogPlayerState(database, pid); err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestSavedDisplayInfoWinsOverTheComputedDefault(t *testing.T) {
 // blanking it -- the failure mode that makes a bad request destroy real data.
 func TestUpdateShipLoadoutIgnoresAnUnrelatedPayload(t *testing.T) {
 	database := useTempMmogPlayerStateDB(t)
-	const pid = "650dd79476a1484b8adcd01ac2f17354"
+	const pid = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
 	if err := seedMmogPlayerState(database, pid); err != nil {
 		t.Fatalf("seed player: %v", err)
 	}

@@ -342,7 +342,7 @@ func serverChatQueueLine(gameMode string, fleetType int32, partySize int, pvpOnl
 	fleet := fleetTypeName(fleetType)
 	who := "A player is"
 	if partySize > 1 {
-		who = fmt.Sprintf("A squad of %d is", partySize)
+		who = fmt.Sprintf("A group of %d is", partySize)
 	}
 	if pvpOnly {
 		return fmt.Sprintf("%s searching for a PvP-only %s %s match (no bots). Type /pvp-only and queue with your %s fleet to play against them!",

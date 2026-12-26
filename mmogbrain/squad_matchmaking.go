@@ -48,7 +48,9 @@ func (h *squadHub) enterSquadMatchmaking(playerPID string, payload []byte) []byt
 	pid := squadPID(normalizedPlayerStatePID(playerPID))
 	h.mu.Lock()
 	sq := h.squadOf(pid)
-	if sq == nil {
+	// A squad of one (an invite nobody has accepted yet) does not keep a
+	// pool's lead from queueing the pool (player_pool.go).
+	if sq == nil || (len(sq.members) == 1 && sq.state == 0 && poolHubInstance.leads(pid)) {
 		h.mu.Unlock()
 		// Not in a squad (the client should not send this then): queue alone,
 		// as before squads existed.
@@ -388,6 +390,22 @@ func (h *squadHub) armForMatch(playerPID string) {
 	h.mu.Lock()
 	h.armed[pid] = true
 	h.mu.Unlock()
+}
+
+// disarm tells a player's connection to stop watching for a match.
+func (h *squadHub) disarm(playerPID string) {
+	pid := squadPID(normalizedPlayerStatePID(playerPID))
+	h.mu.Lock()
+	h.armed[pid] = false
+	h.mu.Unlock()
+}
+
+// inSquad reports whether pid shares a squad with someone.
+func (h *squadHub) inSquad(pid string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sq := h.squadOf(squadPID(pid))
+	return sq != nil && len(sq.members) > 1
 }
 
 // takeArm reports whether a member's connection should start (1) or stop (-1)

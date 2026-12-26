@@ -160,6 +160,9 @@ func (h *squadHub) leaveSilent(pid string, conn uint64) {
 	if !h.isCurrent(pid, conn) {
 		return
 	}
+	if poolHubInstance.leave(pid) { // player_pool.go
+		poolTell(pid, "Your connection was gone for a while, so you left your pool. Type /pool <name> to join it again.")
+	}
 	if left := h.leave(pid); left != "" {
 		h.push(pid, buildSquadLeavePayload(pid, left))
 		logrus.WithFields(logrus.Fields{"player": pid, "squad": left}).Info("squad: left, the game connection went silent")
@@ -189,6 +192,7 @@ func (h *squadHub) disconnected(pid string, conn ...uint64) {
 	h.mu.Unlock()
 	if last {
 		h.leave(pid)
+		poolHubInstance.leave(pid) // player_pool.go
 	}
 }
 
@@ -362,6 +366,12 @@ func (h *squadHub) accept(target, rawInviter string) []byte {
 				h.push(m, buildMmogLeftQueuePayload(m))
 			}
 			h.push(m, buildSquadInfoPayload(&record))
+		}
+	}
+	// A squad queues as one side, a pool over both: nobody is in the two.
+	for _, m := range record.members {
+		if poolHubInstance.leave(m) {
+			poolTell(m, "You are in a squad now, so you left your pool.")
 		}
 	}
 	socialHubInstance.joinSquadChannel(target, record.id)

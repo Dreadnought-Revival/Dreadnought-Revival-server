@@ -107,6 +107,10 @@ func buildMmogRequestResponsePayload(requestName string, playerPID string, paylo
 	case "YA_SquadEnterMatchmaking":
 		return squadHubInstance.enterSquadMatchmaking(playerPID, payload) // squad_matchmaking.go
 	case "YA_LeaveMatchmaking":
+		// Already dealt with when their pool queued (player_pool.go).
+		if poolHubInstance.takeRoutineLeave(playerPID) {
+			return buildMmogMatchmakingPayload(requestName, mmogMatchmakingStatus{state: "left"})
+		}
 		// The routine leave after a match only ends that match
 		// (squad_matchmaking.go).
 		if old := squadHubInstance.postMatchSlots(playerPID); len(old) > 0 {
@@ -114,6 +118,8 @@ func buildMmogRequestResponsePayload(requestName string, playerPID string, paylo
 		}
 		// A squad member leaving the queue takes the whole squad out.
 		squadHubInstance.cancelSquadMatchmaking(playerPID)
+		// So does a pool's lead; another member only steps out themself.
+		poolHubInstance.leadCancelled(playerPID)
 		return buildMmogLeaveMatchmakingPayload(requestName, playerPID)
 	case "YA_QueryRooms":
 		logCustomRoomRequest(requestName, playerPID, payload)

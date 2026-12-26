@@ -269,6 +269,13 @@ func pushCustomRoom(pids []string, payload []byte) {
 	}
 }
 
+// inCustomRoom reports whether pid sits in a custom room.
+func inCustomRoom(pid string) bool {
+	customRooms.Lock()
+	defer customRooms.Unlock()
+	return customRooms.byPlayer[pid] != nil
+}
+
 // removeCustomRoomUserLocked takes a player out of their room: the others
 // are told (YA_CustomRoomUserLeaveResponse), a new host is named when the
 // host left, and an empty room is dropped. kicked also tells the player who

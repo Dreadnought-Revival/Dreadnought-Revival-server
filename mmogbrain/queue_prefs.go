@@ -18,6 +18,8 @@ import (
 //	           matchmaker's pvp_only.go has the rules)
 //	/pvp       queue as before: bots fill the teams (the default)
 //	/queue     show the current choice
+//	/pool      queue together with a group, spread over both teams
+//	           (player_pool.go)
 //	/help      list the commands
 //
 // The choice is stored on the account (player_queue_prefs) and written on
@@ -109,7 +111,7 @@ func runQueueCommand(pid, body string, reply func(string)) bool {
 	first := strings.Fields(line)[0]
 	cmd := strings.ToLower(first)
 	switch cmd {
-	case "/pvp-only", "/pvponly", "/pvp_only", "/pvp", "/queue", "/help":
+	case "/pvp-only", "/pvponly", "/pvp_only", "/pvp", "/queue", "/pool", "/help":
 	default:
 		if _, staff := staffCommandRoles[cmd]; !staff { // staff_commands.go
 			return false
@@ -124,8 +126,11 @@ func runQueueCommand(pid, body string, reply func(string)) bool {
 		return true
 	}
 	switch cmd {
+	case "/pool":
+		reply(poolHubInstance.command(pid, strings.TrimSpace(line[len(first):])))
+		return true
 	case "/help":
-		reply("Commands: /pvp-only - queue against players only, no bots. /pvp - queue with bots filling the teams (default). /queue - show your choice. They apply to " + pvpOnlyModeList + ".")
+		reply("Commands: /pvp-only - queue against players only, no bots. /pvp - queue with bots filling the teams (default). /queue - show your choice. They apply to " + pvpOnlyModeList + ". " + poolHelp)
 		if staffLine := staffHelpLine(staffRoleOf(pid)); staffLine != "" {
 			reply(staffLine)
 		}

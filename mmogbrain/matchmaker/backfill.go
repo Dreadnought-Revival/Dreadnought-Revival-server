@@ -142,6 +142,9 @@ func (m *Matchmaker) backfill(gameMode string, tierMin, fleetType int, pvpOnly b
 	maxPlayers := m.MaxPlayersFor(gameMode) // per queue (switches.go)
 	placed := 0
 	for _, g := range groups {
+		if isPoolGroup(g) {
+			continue // a pool always gets a match of its own, both teams (pool_party.go)
+		}
 		var target *backfillMatch
 		team := 1
 		for _, bm := range matches {

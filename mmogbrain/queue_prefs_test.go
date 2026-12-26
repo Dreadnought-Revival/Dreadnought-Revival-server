@@ -125,7 +125,7 @@ func TestPvPOnlyCommandMovesTheWaitingSoloEntry(t *testing.T) {
 }
 
 func TestPvPOnlyQueueAnnouncement(t *testing.T) {
-	want := "A squad of 2 is searching for a PvP-only Legendary Onslaught match (no bots). Type /pvp-only and queue with your Legendary fleet to play against them!"
+	want := "A group of 2 is searching for a PvP-only Legendary Onslaught match (no bots). Type /pvp-only and queue with your Legendary fleet to play against them!"
 	if got := serverChatQueueLine("Onslaught", 3, 2, true); got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
