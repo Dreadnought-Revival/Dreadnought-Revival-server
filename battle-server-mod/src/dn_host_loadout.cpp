@@ -2160,6 +2160,16 @@ static void __fastcall HookDetermineLeader(void *gameMode) {
 #define ONS_MIN_SHIP_GAP 3000.0f // GUESS: about an assault ship and a half
 #define RF_CDO_OR_ARCHETYPE 0x30
 #define OBJ_PENDING_KILL (1 << 29)
+#define OBJ_UNREACHABLE (1 << 28)
+// An object no scan may touch. Unreachable = the garbage collector has given
+// it up and is freeing it (the engine's own GObjects loops test bit 28, e.g.
+// 0xD147F0). The purge is spread over frames and frees in no useful order, so
+// such an object can sit in the list with its CLASS already freed. Our scans
+// tested pending kill only. THEORY: that is what stopped the cloak, focus fire
+// and bot tactics checks (12 faults in 853 hosts, 2026-12-26). They came in
+// bursts milliseconds apart because the handlers' "pause" (s_last = a time in
+// the future) wrapped around in "now - s_last" and retried on the next frame.
+#define OBJ_DEAD (OBJ_PENDING_KILL | OBJ_UNREACHABLE)
 
 typedef void *(__fastcall *tSpawnCreep)(void *sceneMgr, void *cls, void *spawnAt, uint8_t *team);
 typedef void *(__fastcall *tGetSceneManager)();
@@ -2260,14 +2270,14 @@ static void FindOnslaughtSpawnPoints() {
   for (int i = 0; i < arr->NumElements && st.nPoints < 256; ++i) {
     UObjectMin *o = arr->Objects[i].Object;
     if (o && navCls && o->Class == navCls && !(o->Flags & RF_CDO_OR_ARCHETYPE) && !g_onsBigNav &&
-        !(arr->Objects[i].Flags & OBJ_PENDING_KILL)) {
+        !(arr->Objects[i].Flags & OBJ_DEAD)) {
       const char *nn = NameText(o->Name);
       if (nn && strstr(nn, "AITargetH_Navigation"))
         g_onsBigNav = o;
       continue;
     }
     if (!o || o->Class != cls || (o->Flags & RF_CDO_OR_ARCHETYPE) ||
-        (arr->Objects[i].Flags & OBJ_PENDING_KILL))
+        (arr->Objects[i].Flags & OBJ_DEAD))
       continue;
     const char *n = NameText(o->Name);
     int size = SizeFromName(n);
@@ -2322,6 +2332,29 @@ static bool ClassIsAncestor(UObjectMin *c, void *ancestor) {
       return true;
   return false;
 }
+// ClassIsAncestor for an object out of a GObjects scan: one with a freed class
+// is not a match, instead of ending the whole scan. A guard, not IsReadable: a
+// syscall per object once froze a host for 90 s (below).
+static __declspec(noinline) bool ObjectIsA(UObjectMin *o, void *ancestor) {
+  __try {
+    return ClassIsAncestor(o->Class, ancestor);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    static int s_n = 0;
+    if (s_n < 5) {
+      ++s_n;
+      FUObjectArrayMin *arr = GObjects();
+      int idx = -1, flags = 0;
+      __try {
+        idx = o->InternalIndex;
+        if (arr && arr->Objects && idx >= 0 && idx < arr->NumElements)
+          flags = arr->Objects[idx].Flags;
+      } __except (EXCEPTION_EXECUTE_HANDLER) {
+      }
+      Logf("scan: skipped object %p, its class is unreadable (index %d, item flags 0x%X)", o, idx, flags);
+    }
+    return false;
+  }
+}
 
 #define OFF_PAWN_STATE 0x941 // 0x57BD10: 2 dying, 3 dead
 // Alive Onslaught ships by team and size: instances of the creep classes the
@@ -2351,7 +2384,7 @@ static void CountOnslaughtCreeps(uint8_t *gm, uint8_t *gs, int alive[2][3]) {
     return;
   for (int i = 0; i < arr->NumElements; ++i) {
     UObjectMin *o = arr->Objects[i].Object;
-    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL))
+    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_DEAD))
       continue;
     for (int c = 0; c < nc; ++c) {
       if (o->Class == cls[c]) {
@@ -3371,7 +3404,7 @@ static bool SetUpCapturePoints(uint8_t *gs) {
   int n = 0;
   for (int i = 0; i < arr->NumElements && n < 16; ++i) {
     UObjectMin *o = arr->Objects[i].Object;
-    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL))
+    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_DEAD))
       continue;
     UObjectMin *c = o->Class;
     bool is = false;
@@ -4110,8 +4143,8 @@ static int AllPlayerStarts(uint8_t **out, int cap) {
   int n = 0;
   for (int i = 0; i < arr->NumElements && n < cap; ++i) {
     UObjectMin *o = arr->Objects[i].Object;
-    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) ||
-        !ClassIsAncestor(o->Class, cls))
+    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_DEAD) ||
+        !ObjectIsA(o, cls))
       continue;
     out[n++] = (uint8_t *)o;
   }
@@ -5087,8 +5120,8 @@ static void BotTacticsTick(uint8_t *gm) {
       return;
     for (int i = 0; i < arr->NumElements; ++i) {
       UObjectMin *o = arr->Objects[i].Object;
-      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) || !o->Class ||
-          !ClassIsAncestor(o->Class, npcCls))
+      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_DEAD) || !o->Class ||
+          !ObjectIsA(o, npcCls))
         continue;
       uint8_t *ctrl = (uint8_t *)o;
       uint8_t *pawn = IsReadable(ctrl + OFF_CONTROLLER_PAWN, 8) ? *(uint8_t **)(ctrl + OFF_CONTROLLER_PAWN) : nullptr;
@@ -5142,7 +5175,7 @@ static void BotTuneTick(uint8_t *gm) {
       UObjectMin *o = arr->Objects[i].Object;
       // Default objects only (pointer checks; no name lookups in this loop).
       if (!o || !(o->Flags & RF_CDO_OR_ARCHETYPE) || !o->Class || o->Class == npcCls ||
-          *(void **)((uint8_t *)o->Class + OFF_UCLASS_DEFAULT_OBJECT) != o || !ClassIsAncestor(o->Class, npcCls))
+          *(void **)((uint8_t *)o->Class + OFF_UCLASS_DEFAULT_OBJECT) != o || !ObjectIsA(o, npcCls))
         continue;
       BotTuneDefaultObject((uint8_t *)o);
       if (t.state != 2)
@@ -14388,6 +14421,12 @@ static void StuckBotsTick(uint8_t *gm) {
   if (s_last && now - s_last < STUCK_SAMPLE_MS)
     return;
   s_last = now;
+  // Not once the match is over: the bots' ships then get positions of 1e8 and
+  // more (139 of 853 hosts on 2026-12-26, never before the result), which
+  // logged about 1,600 false "stuck" lines and spoilt the numbers.
+  uint8_t *gs = IsReadable(gm + OFF_GM_GAMESTATE, 8) ? *(uint8_t **)(gm + OFF_GM_GAMESTATE) : nullptr;
+  if (gs && IsReadable(gs + OFF_GS_MATCH_OVER, 1) && gs[OFF_GS_MATCH_OVER])
+    return;
   __try {
     void *npcCls = *(void **)(g_base + OFF_CLASSPTR_NPC_AI_CONTROLLER);
     FUObjectArrayMin *arr = GObjects();
@@ -14397,8 +14436,8 @@ static void StuckBotsTick(uint8_t *gm) {
       t.seen = false;
     for (int i = 0; i < arr->NumElements; ++i) {
       UObjectMin *o = arr->Objects[i].Object;
-      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) || !o->Class ||
-          !ClassIsAncestor(o->Class, npcCls))
+      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_DEAD) || !o->Class ||
+          !ObjectIsA(o, npcCls))
         continue;
       uint8_t *ctrl = (uint8_t *)o;
       void *pawn = IsReadable(ctrl + OFF_CONTROLLER_PAWN, 8) ? *(void **)(ctrl + OFF_CONTROLLER_PAWN) : nullptr;
@@ -14456,8 +14495,7 @@ static void StuckBotsTick(uint8_t *gm) {
         memset(&t, 0, sizeof t);
       }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
-    Logf("bot stuck: EXCEPTION 0x%08X while sampling; measurement paused", GetExceptionCode());
-    s_last = now + 60000;
+    Logf("bot stuck: EXCEPTION 0x%08X while sampling; trying again at the next one", GetExceptionCode());
   }
   if (now - s_lastSummary >= 60000) {
     s_lastSummary = now;
@@ -14571,10 +14609,10 @@ static void FocusFireTick(uint8_t *gm) {
     int n = 0, commands = 0;
     for (int i = 0; i < arr->NumElements && n < 96; ++i) {
       UObjectMin *o = arr->Objects[i].Object;
-      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) || !o->Class)
+      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_DEAD) || !o->Class)
         continue;
-      bool bot = ClassIsAncestor(o->Class, npcCls);
-      if (!bot && !ClassIsAncestor(o->Class, s_pcClass))
+      bool bot = ObjectIsA(o, npcCls);
+      if (!bot && !ObjectIsA(o, s_pcClass))
         continue;
       void *pawn = IsReadable((uint8_t *)o + OFF_CONTROLLER_PAWN, 8) ? *(void **)((uint8_t *)o + OFF_CONTROLLER_PAWN) : nullptr;
       Ship &sh = ships[n];
@@ -14651,8 +14689,7 @@ static void FocusFireTick(uint8_t *gm) {
       }
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
-    Logf("focus fire: EXCEPTION 0x%08X; paused for a minute", GetExceptionCode());
-    s_last = now + 60000;
+    Logf("focus fire: EXCEPTION 0x%08X; trying again at the next check", GetExceptionCode());
   }
 }
 
@@ -14817,8 +14854,8 @@ static void CloakBreaksMissileLocks(FUObjectArrayMin *arr) {
   }
   for (int i = 0; i < arr->NumElements; ++i) {
     UObjectMin *o = arr->Objects[i].Object;
-    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) || !o->Class ||
-        !ClassIsAncestor(o->Class, s_missileCls) || !IsReadable((uint8_t *)o + OFF_MISSILE_TARGET, 8))
+    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_DEAD) || !o->Class ||
+        !ObjectIsA(o, s_missileCls) || !IsReadable((uint8_t *)o + OFF_MISSILE_TARGET, 8))
       continue;
     int32_t *weak = (int32_t *)((uint8_t *)o + OFF_MISSILE_TARGET);
     UObjectMin *target = WeakObject(weak);
@@ -14846,7 +14883,7 @@ static void CloakPerceptionValuesOnce(FUObjectArrayMin *arr) {
   void *npcCls = *(void **)(g_base + OFF_CLASSPTR_NPC_AI_CONTROLLER);
   for (int i = 0; i < arr->NumElements && npcCls; ++i) {
     UObjectMin *o = arr->Objects[i].Object;
-    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || !o->Class || !ClassIsAncestor(o->Class, npcCls) ||
+    if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_DEAD) || !o->Class || !ObjectIsA(o, npcCls) ||
         !IsReadable((uint8_t *)o + 0x4FC, 4))
       continue;
     float *f = (float *)((uint8_t *)o + 0x4C8);
@@ -14890,8 +14927,8 @@ static void CloakDiagTick(uint8_t *gm) {
     }
     for (int i = 0; i < arr->NumElements; ++i) {
       UObjectMin *o = arr->Objects[i].Object;
-      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_PENDING_KILL) || !o->Class ||
-          !ClassIsAncestor(o->Class, s_cls) || !IsReadable((uint8_t *)o + 0x108, 1))
+      if (!o || (o->Flags & RF_CDO_OR_ARCHETYPE) || (arr->Objects[i].Flags & OBJ_DEAD) || !o->Class ||
+          !ObjectIsA(o, s_cls) || !IsReadable((uint8_t *)o + 0x108, 1))
         continue;
       uint8_t st = ((uint8_t *)o)[0x108];
       int slot = -1, free = -1;
@@ -14926,8 +14963,7 @@ static void CloakDiagTick(uint8_t *gm) {
     CloakBreaksMissileLocks(arr);
     CloakPerceptionValuesOnce(arr);
   } __except (EXCEPTION_EXECUTE_HANDLER) {
-    Logf("cloak: EXCEPTION 0x%08X; diagnostic paused", GetExceptionCode());
-    s_last = now + 60000;
+    Logf("cloak: EXCEPTION 0x%08X; trying again at the next check", GetExceptionCode());
   }
 }
 
