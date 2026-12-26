@@ -72,7 +72,9 @@ type squadHub struct {
 	squads   map[string]*squad        // by squad id
 	bySquad  map[string]string        // player id -> squad id
 	invites  map[string][]squadInvite // invitee -> pending invites
-	online   map[string]int           // player id -> open game connections
+	online   map[string]int           // player id -> 1 with a game connection
+	current  map[string]uint64        // player id -> that connection's number
+	conns    uint64                   // the last connection number given out
 	outbound map[string][][]byte      // player id -> queued push payloads
 	// armed tells a member's connection to start (true) or stop (false)
 	// watching for a formed match -- a squad member is queued by the LEADER's
@@ -88,6 +90,7 @@ func newSquadHub() *squadHub {
 		bySquad:  map[string]string{},
 		invites:  map[string][]squadInvite{},
 		online:   map[string]int{},
+		current:  map[string]uint64{},
 		outbound: map[string][][]byte{},
 		armed:    map[string]bool{},
 	}
@@ -111,26 +114,75 @@ func squadPID(raw string) string {
 
 // --- connections and the push queue -----------------------------------------
 
-func (h *squadHub) connected(pid string) {
+// connected registers a logged-in game connection and returns its number.
+//
+// A player has ONE: a new one means the earlier one is lost, whether or not the
+// server saw it end. Counting them kept players in squads. A connection that
+// dies without a FIN or RST reaching us stays open for up to 15 minutes
+// (maxMmogConnIdleDuration); the player restarts or reconnects, and closing the
+// game then only took the count from 2 to 1, so they never left. Live
+// 2026-12-23: a squad was queued with a member whose restarted game showed no
+// squad ("Ignoring YA_SquadInfo because the client is not in a squad"); 12-25/26:
+// two players stayed 17 and 22 minutes in squads their client had dropped.
+//
+// None of 21 earlier connections sent another byte after the new login
+// (12-25/26), and the client keeps no squad across one: losing the connection
+// resets its player record, squad included (0x142A15C90 -> 0x142A16C50, which
+// copies an empty record over +0x3898; the squad is at +0x3a18 inside it). It
+// also has a "user logged in on other instance" reason for that reset.
+func (h *squadHub) connected(pid string) uint64 {
 	if pid = squadPID(pid); pid == "" {
-		return
+		return 0
+	}
+	if h.isOnline(pid) {
+		logrus.WithField("player", pid).Info("squad: new login, the player's earlier connection is lost")
+		h.disconnected(pid)
 	}
 	h.mu.Lock()
-	h.online[pid]++
-	h.mu.Unlock()
+	defer h.mu.Unlock()
+	h.conns++
+	h.online[pid] = 1
+	h.current[pid] = h.conns
+	return h.conns
 }
 
-// disconnected drops a player's last game connection: they leave their squad
-// (the others are told) and their pending invites go.
-func (h *squadHub) disconnected(pid string) {
+// isCurrent reports whether conn is still the player's game connection.
+func (h *squadHub) isCurrent(pid string, conn uint64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.current[squadPID(pid)] == conn
+}
+
+// leaveSilent takes a player whose game connection has gone quiet (see
+// maxSquadSilence) out of their squad. The connection stays open, so they are
+// told too: a client that was only stalled would still show the squad.
+func (h *squadHub) leaveSilent(pid string, conn uint64) {
+	if !h.isCurrent(pid, conn) {
+		return
+	}
+	if left := h.leave(pid); left != "" {
+		h.push(pid, buildSquadLeavePayload(pid, left))
+		logrus.WithFields(logrus.Fields{"player": pid, "squad": left}).Info("squad: left, the game connection went silent")
+	}
+}
+
+// disconnected drops a player's game connection: they leave their squad (the
+// others are told) and their pending invites go. A connection passes its
+// number: one that a newer login has replaced says nothing about the player.
+func (h *squadHub) disconnected(pid string, conn ...uint64) {
 	if pid = squadPID(pid); pid == "" {
 		return
 	}
 	h.mu.Lock()
+	if len(conn) > 0 && h.current[pid] != conn[0] {
+		h.mu.Unlock()
+		return
+	}
 	h.online[pid]--
 	last := h.online[pid] <= 0
 	if last {
 		delete(h.online, pid)
+		delete(h.current, pid)
 		delete(h.outbound, pid)
 		delete(h.invites, pid)
 	}

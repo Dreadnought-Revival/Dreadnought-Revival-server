@@ -85,6 +85,17 @@ var deferTechTreeDisabled = os.Getenv("DN_NO_DEFER_TECHTREE") == "1"
 // mostly-idle goroutines/sockets one client can accumulate.
 const maxMmogConnIdleDuration = 15 * time.Minute
 
+// mmogReadTick is how long one read waits before the idle tick runs.
+var mmogReadTick = 30 * time.Second
+
+// maxSquadSilence is how long a squad member's game connection may send nothing
+// before they are taken out of the squad. A close that never reaches the server
+// kept them in it for maxMmogConnIdleDuration, and the squad was queued with
+// them (live 2026-12-23). The client pings every 5 s but stalls while loading:
+// the longest silence a connection came back from was 109 s (~1300 connections,
+// 2026-12-25/26). GUESS: the limit; the original's is not known.
+var maxSquadSilence = 3 * time.Minute
+
 // maxPreHandshakePings bounds the pings skipped on a connection that has not
 // finished its handshake: a minute's worth at the client's 5 s cadence, far
 // more than the one or two ever seen.
@@ -111,7 +122,7 @@ func handleMmogConn(log *logrus.Logger, conn net.Conn) {
 	// first push pass; dropping it leaves the squad.
 	defer func() {
 		if state.squadRegistered != "" {
-			squadHubInstance.disconnected(state.squadRegistered)
+			squadHubInstance.disconnected(state.squadRegistered, state.squadConn)
 			// Gone for good (no other connection of theirs): out of their
 			// custom room too, so it does not wait for them (custom_rooms.go).
 			if !squadHubInstance.isOnline(state.squadRegistered) {
@@ -121,7 +132,7 @@ func handleMmogConn(log *logrus.Logger, conn net.Conn) {
 	}()
 	lastActivity := time.Now()
 	for {
-		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(mmogReadTick))
 		n, err := conn.Read(buf)
 		_ = conn.SetReadDeadline(time.Time{})
 		if n > 0 {
@@ -286,6 +297,9 @@ func handleMmogConn(log *logrus.Logger, conn net.Conn) {
 					log.WithField("remote", remote).Info("mmog: closing connection idle past maximum duration")
 					return
 				}
+				if state.squadRegistered != "" && time.Since(lastActivity) > maxSquadSilence {
+					squadHubInstance.leaveSilent(state.squadRegistered, state.squadConn)
+				}
 				// A quiet client is not a client with nothing waiting for it.
 				// The match-ready and travel pushes are driven from here too,
 				// so a player who stops sending frames while queued still gets
@@ -329,8 +343,10 @@ func nextBufferedMmogPacket(data []byte) ([]byte, []byte, bool) {
 
 type mmogConnState struct {
 	// squadRegistered is the player id this connection registered with the
-	// squad hub (squads.go), or "" before login.
+	// squad hub (squads.go), or "" before login. squadConn is the number the
+	// hub gave it.
 	squadRegistered string
+	squadConn       uint64
 	// registeredAt is when that happened; an admin kick drops connections
 	// registered before it.
 	registeredAt time.Time
@@ -1108,13 +1124,24 @@ func pushMatchProgress(log *logrus.Logger, conn net.Conn, remote string, msgType
 		if state.squadRegistered == "" {
 			state.squadRegistered = normalizedPlayerStatePID(state.playerPID)
 			state.registeredAt = time.Now()
-			squadHubInstance.connected(state.squadRegistered)
+			// An earlier connection still open is lost (squadHub.connected), so
+			// the player is out of its custom room as well.
+			if squadHubInstance.isOnline(state.squadRegistered) {
+				customRoomDisconnected(state.squadRegistered)
+			}
+			state.squadConn = squadHubInstance.connected(state.squadRegistered)
 		}
 		// Kicked or banned from the admin dashboard (admin_moderation.go):
 		// drop the connection; the deferred close in handleMmogConn runs.
 		if adminConnectionRevoked(state.squadRegistered, state.registeredAt) {
 			log.WithFields(logrus.Fields{"remote": remote, "pid": state.squadRegistered}).Warn("mmog: dropping connection, player kicked or banned")
 			return errAdminDisconnected
+		}
+		// A connection a newer login has replaced takes nothing that is meant
+		// for the player: its idle tick would drain their queued pushes and
+		// match arm into a dead socket.
+		if !squadHubInstance.isCurrent(state.squadRegistered, state.squadConn) {
+			return nil
 		}
 		// A daily contract reset while the player is online: new contracts go
 		// out now, not at the next login (daily_contracts.go).
