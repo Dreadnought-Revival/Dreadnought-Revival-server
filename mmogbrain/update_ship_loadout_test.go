@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/hex"
 	"testing"
+
+	"github.com/Dreadnought-Revival/Dreadnought-Revival-server/mmogbrain/protocol"
 )
 
 // capturedUpdateShipLoadout is a real YA_UpdateShipLoadout payload, taken off
@@ -75,6 +77,54 @@ func TestUpdateShipLoadoutPersistsWhatTheClientSent(t *testing.T) {
 	}
 	if name != "Agosta" {
 		t.Errorf("loadout_name = %q, want %q", name, "Agosta")
+	}
+}
+
+// The client sometimes saves a ship with an empty weapon slot (-1) that the
+// player never emptied (live 2026-12-25). The fitted weapon stays; an empty
+// officer briefing is still stored.
+func TestUpdateShipLoadoutKeepsAWeaponTheClientSendsEmpty(t *testing.T) {
+	database := useTempMmogPlayerStateDB(t)
+	const pid = "650dd79476a1484b8adcd01ac2f17354"
+	const agosta = 33489262
+	if err := seedMmogPlayerState(database, pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := persistUpdateShipLoadout(database, pid, capturedUpdatePayload(t)); err != nil {
+		t.Fatal(err)
+	}
+	empty := protocol.AppendInt32Field(nil, "ShipID", agosta)
+	for _, f := range []string{"WeaponPrimary", "AbilityInternal", "PerkCom"} {
+		empty = protocol.AppendInt32Field(empty, f, -1)
+	}
+	if err := persistUpdateShipLoadout(database, pid, empty); err != nil {
+		t.Fatal(err)
+	}
+	var primary, internal, perk int32
+	if err := database.QueryRow(`SELECT weapon_primary_id,ability_internal_id,perk_com_id FROM player_ship_loadouts
+		WHERE user_id=? AND loadout_id=?`, pid, agosta).Scan(&primary, &internal, &perk); err != nil {
+		t.Fatal(err)
+	}
+	if primary != 84213772 || internal != 83820550 || perk != -1 {
+		t.Errorf("primary %d, internal %d, perk %d; want the fitted 84213772 and 83820550, and -1", primary, internal, perk)
+	}
+
+	// A fit stored empty before that comes back with the ship's default.
+	if _, err := database.Exec(`UPDATE player_ship_loadouts SET weapon_primary_id=-1 WHERE user_id=? AND loadout_id=?`, pid, agosta); err != nil {
+		t.Fatal(err)
+	}
+	fits, err := loadPersistedShipLoadouts(database, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _, _, _, _ := rosterSlotsFor(agosta)
+	if got := fits[agosta]; got.weaponPrimaryID != want || got.weaponSecondaryID != 84214563 {
+		t.Errorf("weapons %d / %d, want the default %d and the fitted 84214563", got.weaponPrimaryID, got.weaponSecondaryID, want)
+	}
+	// ...and so does a LOADOUT B.
+	b := loadoutB(fits[agosta], map[int32]mmogShipLoadoutSeed{agosta: {weaponPrimaryID: -1, weaponSecondaryID: 84214563}})
+	if b.weaponPrimaryID != want || b.weaponSecondaryID != 84214563 {
+		t.Errorf("loadout B weapons %d / %d, want %d and 84214563", b.weaponPrimaryID, b.weaponSecondaryID, want)
 	}
 }
 

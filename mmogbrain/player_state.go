@@ -345,6 +345,26 @@ func seedPersistedLoadout(exec sqlExecer, playerPID string, loadout mmogShipLoad
 	return nil
 }
 
+// fillEmptyGear puts the ship's default weapon or module in a slot that is
+// stored empty. Saves no longer store that (persistUpdateShipLoadout); this
+// repairs the fits saved before 2026-12-26: 10 of about 25,500.
+func (loadout *mmogShipLoadoutSeed) fillEmptyGear() {
+	primary, secondary, abilities, _, ok := rosterSlotsFor(loadout.precastLoadoutID)
+	if !ok {
+		return
+	}
+	fill := func(slot *int32, def int32) {
+		if *slot <= 0 && def > 0 {
+			*slot = def
+		}
+	}
+	fill(&loadout.weaponPrimaryID, primary)
+	fill(&loadout.weaponSecondaryID, secondary)
+	for i := range loadout.abilityIDs {
+		fill(&loadout.abilityIDs[i], abilities[i])
+	}
+}
+
 func loadPersistedShipLoadouts(database *sql.DB, playerPID string) (map[int32]mmogShipLoadoutSeed, error) {
 	rows, err := database.Query(`SELECT loadout_id,native_loadout_id,precast_loadout_id,ship_id,loadout_index,loadout_name,position,active,
 		weapon_primary_id,weapon_secondary_id,ability_primary_id,ability_secondary_id,ability_perimeter_id,ability_internal_id,
@@ -386,6 +406,7 @@ func loadPersistedShipLoadouts(database *sql.DB, playerPID string) (map[int32]mm
 			loadout.fleetShipID = fleetStarterShipIDForPrecast(loadout.precastLoadoutID)
 		}
 		loadout.active = active != 0
+		loadout.fillEmptyGear()
 		loadouts[loadout.loadoutID()] = loadout
 	}
 	if err := rows.Err(); err != nil {
@@ -1091,6 +1112,17 @@ func persistUpdateShipLoadout(database *sql.DB, playerPID string, payload []byte
 		if value == 0 {
 			// Zero is "not sent" here, not "cleared": the client sends 0 for the
 			// perk slots of a tier-1 hull, which legitimately has none.
+			continue
+		}
+		if value < 0 && !strings.HasPrefix(assignment.column, "perk_") {
+			// -1 is an empty slot. An officer briefing can be empty; a weapon
+			// or module cannot, yet the client sometimes sends it. Live
+			// 2026-12-25: a player bought a weapon for one ship, and in the
+			// same second the client saved another ship with WeaponPrimary -1.
+			// Stored, that ship had no primary weapon from then on. Keep what
+			// the slot had.
+			logrus.WithFields(logrus.Fields{"player": playerPID, "loadout": loadoutID, "slot": assignment.column}).
+				Warn("loadout: the client sent an empty weapon or module slot; kept the fitted one")
 			continue
 		}
 		if !allowLoadoutItem(mode, owned, playerPID, loadoutID, assignment.column, value) {

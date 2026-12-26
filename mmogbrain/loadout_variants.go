@@ -142,6 +142,7 @@ func loadoutB(a mmogShipLoadoutSeed, saved map[int32]mmogShipLoadoutSeed) mmogSh
 		b.weaponPrimaryID, b.weaponSecondaryID = v.weaponPrimaryID, v.weaponSecondaryID
 		b.abilityIDs, b.perkIDs = v.abilityIDs, v.perkIDs
 		b.savedDisplayInfo = v.savedDisplayInfo
+		b.fillEmptyGear()
 	}
 	return b
 }
