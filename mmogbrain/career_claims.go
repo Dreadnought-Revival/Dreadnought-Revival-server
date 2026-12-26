@@ -27,7 +27,7 @@ import (
 //	id, stage       at the ROOT: with them only inside "result" the client
 //	                logged "goal : claiming stage 0" (empty id, stage 0).
 //	                Also kept inside result; the client ignores those.
-//	rewardInfo.freexp
+//	result.rewardInfo.freexp
 //
 // The client also checks the stage against its own count ("claimed stage %d
 // is bigger than current stage %d + 1" / "smaller than current stage"). That
@@ -56,16 +56,21 @@ func buildMmogClaimCareerGoalPayload(playerPID string, payload []byte) []byte {
 	b = protocol.AppendStringField(b, "status", status)
 	b = protocol.AppendStringField(b, "id", goalID)
 	b = protocol.AppendStringField(b, "stage", strconv.Itoa(int(stage)))
-	b, stack = protocol.AppendObjectEnd(b, stack)
 	// rewardInfo.freexp is ASSIGNED to the client's free XP balance (handler
 	// 0x2A3056E: mov [mmog+0x3B98], eax -- the field YA_PlayerGet's FreeXp
-	// fills), then the player-data-changed event fires (+0xE40). It went out
-	// as the reward amount -- 0 for every credit reward -- so each claim
-	// showed the player's free XP as 0 until the next login (operator report
-	// 2026-10-09: a claim made the progression screen show -1). It is the
-	// balance after the claim.
+	// fills), then the player-data-changed event fires (+0xE40). It is the
+	// balance after the claim, not the reward (operator report 2026-10-09: the
+	// reward amount made a claim show the free XP as -1).
+	//
+	// It is read INSIDE result: the handler looks rewardInfo up in the result
+	// object (0x2A30549, rcx = r12), not in the root. We sent it at the root
+	// until 2026-12-26, so the client never saw it: a player who claimed the
+	// 1,000 free XP stage kept seeing 1,000 less than they had until the next
+	// login (all 19 players with a free XP difference on 12-26 were off by
+	// exactly 1,000).
 	b, stack = protocol.AppendObjectStart(b, stack, "rewardInfo")
 	b = protocol.AppendStringField(b, "freexp", strconv.Itoa(int(mmogPlayerStateForPID(pid).freeXP)))
+	b, stack = protocol.AppendObjectEnd(b, stack)
 	b, _ = protocol.AppendObjectEnd(b, stack)
 	// A credit or GP reward reaches the hangar only through
 	// YA_RewardCurrencies (assigned Credits/Points).

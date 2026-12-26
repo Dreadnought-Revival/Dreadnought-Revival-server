@@ -206,6 +206,22 @@ func recordClientTelemetry(playerPID, rt string, payload []byte) {
 	}
 }
 
+// freeXPResyncs holds the players whose client was seen with a wrong free XP
+// balance. The client gets its balance at login and after each match
+// (buildMmogShipXPSyncPush), and rarely misses one: 15 of 7,415 first
+// researches after a match (12-18 to 12-26) differed. The two traced ones were
+// off by exactly that match's free XP although the push had been sent. Why the
+// client missed those is not known. The right balance is sent again after the
+// research the check belongs to (response_connection.go). Ship XP is not: the
+// client can only be sent a difference for it, not a balance.
+var freeXPResyncs sync.Map
+
+// takeFreeXPResync reports, once, that pid's client needs its balance again.
+func takeFreeXPResync(pid string) bool {
+	_, ok := freeXPResyncs.LoadAndDelete(normalizedPlayerStatePID(pid))
+	return ok
+}
+
 // telemetryInvestCheck compares the free XP the client says is left after a
 // research with the server's balance less what the research spends. A mismatch means the two disagree about
 // the player's XP -- a desync the player would see as a wrong balance or a
@@ -238,5 +254,6 @@ func telemetryInvestCheck(pid string, fields []telemetryField) string {
 	logrus.WithFields(logrus.Fields{"player": pid, "item": telemetryStr(fields, "itemID"),
 		"client_free_xp": clientFree, "server_free_xp_after": serverFree}).
 		Warn("telemetry: the client's free XP after research differs from the server's")
+	freeXPResyncs.Store(pid, true)
 	return fmt.Sprintf("MISMATCH: server free XP after this research %d", serverFree)
 }

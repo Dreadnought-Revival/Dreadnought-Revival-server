@@ -92,8 +92,12 @@ func TestTelemetryInvestCheckBeforeTheCharge(t *testing.T) {
 	}
 	fields := []telemetryField{{"itemID", int64(67502190)}, {"shipXp", int64(1625)}, {"freeXp", int64(375)},
 		{"remainingShipXp", int64(0)}, {"remainingFreeXp", int64(6686)}}
+	freeXPResyncs.Delete(pid)
 	if note := telemetryInvestCheck(pid, fields); note != "matches the server's free XP" {
 		t.Errorf("note %q, want a match", note)
+	}
+	if takeFreeXPResync(pid) {
+		t.Error("a match must not ask for a resync")
 	}
 }
 
@@ -117,5 +121,9 @@ func TestTelemetryInvestCheckAfterTheCharge(t *testing.T) {
 	fields[4] = telemetryField{"remainingFreeXp", int64(5000)}
 	if note := telemetryInvestCheck(pid, fields); !strings.HasPrefix(note, "MISMATCH") {
 		t.Errorf("note %q, want a mismatch", note)
+	}
+	// Only the mismatch asks for the balance to be sent again, and only once.
+	if !takeFreeXPResync(pid) || takeFreeXPResync(pid) {
+		t.Error("a mismatch must ask for exactly one resync")
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"strings"
 	"testing"
 
@@ -69,6 +70,18 @@ func TestClaimCareerGoalStages(t *testing.T) {
 	}
 	if r := claim("GOAL_TUTORIAL", 0); countWireStringField(r, "freexp", "777") != 1 {
 		t.Errorf("rewardInfo.freexp is not the balance: %q", r)
+	}
+	// ...and inside "result", where the client's handler looks (0x2A30549):
+	// result's declared length runs to the end of the reply, rewardInfo in it.
+	raw := claim("GOAL_TUTORIAL", 0)
+	const open = "\x06result\x0c"
+	at := strings.Index(raw, open)
+	if at < 0 {
+		t.Fatalf("no result object: %q", raw)
+	}
+	body := raw[at+len(open):]
+	if size := int(binary.LittleEndian.Uint32([]byte(body[:4]))); size != len(body)-4 || !strings.Contains(body, "rewardInfo") {
+		t.Errorf("rewardInfo is not inside result (length %d of %d): %q", size, len(body)-4, raw)
 	}
 }
 

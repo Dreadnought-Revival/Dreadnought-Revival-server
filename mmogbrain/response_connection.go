@@ -786,6 +786,18 @@ func processMmogAppFrames(log *logrus.Logger, conn net.Conn, remote string, fram
 			// the next login (buildMmogShipClaimPush). Before the fleet
 			// update below, so the fleets can name it.
 			if requestName == "YA_UnlockItem" {
+				// The client's free XP was seen to differ from ours
+				// (telemetryInvestCheck): send the balance again, now that this
+				// research is charged. Written here and not queued, so a
+				// second research cannot be charged in between.
+				if takeFreeXPResync(state.playerPID) {
+					if pushID, err := uuid.NewRandom(); err == nil {
+						push := protocol.BuildResponseFrame(pushID, frame.MsgType, buildMmogShipXPSyncPush(state.playerPID, nil))
+						if err := writeMmogAppResponse(log, conn, remote, pushID, "YA_ConvertShipXP", push, appEncoder, encryptResponses, "free XP resync push failed", "sent the free XP balance again after a difference"); err != nil {
+							return err
+						}
+					}
+				}
 				shipID := firstMmogInt32Field(frame.Payload, "ItemID", "itemID", "itemId")
 				// A module just researched showed a credit price of 0 in the
 				// tech tree until a restart (operator, 2026-10-14), although
