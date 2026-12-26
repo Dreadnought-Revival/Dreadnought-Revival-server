@@ -105,12 +105,17 @@ func heroCatalogSeeds(playerID string) []gatewayCatalogEntitySeed {
 			offerItemIDs:    []int32{h.loadoutID},
 		}
 		text, _ := dreadconfig.HeroMarketData(h.loadoutID)
+		// The offer is named by the blueprint's HEADLINE, which the client
+		// shows in the panel beside our name. h.name is its m_name, the
+		// loadout's own name, and the two differ for 67043330 ("Rise of
+		// Troy" / "Fall of Troy") and 67043390 ("XA-5 Tironis" / "XA-5"), so
+		// one page showed both (player report, 2026-12-26). The loadout sent
+		// with the player's ships keeps h.name (dreadconfig.CookedHeroName).
 		seed.localizedName = text.Name
 		if len(seed.localizedName) == 0 {
-			// Nine heroes have headlines the client never localized; the
-			// game showed the blueprint's own text, which is the name.
 			seed.localizedName = dreadconfig.Localized{"en": h.name}
 		}
+		seed.displayName = seed.localizedName["en"]
 		seed.localizedDescription = text.Description
 		if seed.localizedDescription["en"] == "" {
 			// No English description of its own (a few heroes have one in
@@ -130,7 +135,7 @@ func heroCatalogSeeds(playerID string) []gatewayCatalogEntitySeed {
 }
 
 // marketBundle is one of the original bundles. heroes and vanity are names in
-// the client's own data (hero loadout names, cosmetic asset names); an item
+// the client's own data (hero loadout m_name, cosmetic asset names); an item
 // the client data does not contain is left out rather than substituted.
 type marketBundle struct {
 	id          int32

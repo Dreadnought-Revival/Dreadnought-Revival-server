@@ -9,7 +9,8 @@ ship, just not in that shape:
   - text: each hero loadout blueprint names localization keys
     (m_itemUIData.m_headline / m_subline / m_description), resolved here in
     every language the client ships (Content/Localization/DreadGame/<lang>/
-    DreadGame.locres);
+    DreadGame.locres), English falling back to the blueprint's own source
+    string for a key no .locres has;
   - picture: m_itemUIData.m_highResIcon, a cooked Texture2D (PF_DXT5 or
     PF_DXT1, one inline mip), decoded here to PNG.
 
@@ -232,9 +233,19 @@ def main():
         ui = row.get("m_itemUIData") or {}
         if not item_id:
             continue
+        with open(os.path.join(GAME, row["file"][len("DreadGame/"):]), "rb") as f:
+            asset = f.read()
         entry = {}
         for field, key in (("name", "m_headline"), ("subline", "m_subline"), ("description", "m_description")):
-            text = localized(ui.get(key, ""))
+            # English falls back to the blueprint's own source string, as for
+            # the cosmetics: the client shows that where no .locres has the
+            # key. It is NOT always m_name: 67043330's m_name is "Fall of
+            # Troy" and its headline "Rise of Troy" (2026-12-26).
+            text = localized(ui.get(key, "")) or {}
+            if ui.get(key) and not text.get("en"):
+                source = source_text(asset, ui[key])
+                if source and source.strip():
+                    text["en"] = source
             if text:
                 entry[field] = text
         icon = ui.get("m_highResIcon") or ui.get("m_icon") or ICON_FALLBACK.get(item_id)

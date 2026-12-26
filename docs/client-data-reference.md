@@ -110,6 +110,11 @@ differ:
 | 67043330 | FallofTroy | **Fall of Troy** |
 | 67043338 | JunkyardPrince | **Junkyard Prince** |
 
+Since 2026-12-26: the name the client *shows* is the blueprint's headline
+(`m_itemUIData.m_headline`), not the loadout's `m_name` above. They differ for
+two heroes: 67043330 shows **Rise of Troy** (`m_name` "Fall of Troy") and
+67043390 shows **XA-5 Tironis** (`m_name` "XA-5").
+
 The other 34 have no conversion-table entry, so their display names are unknown — the
 filename-derived names are placeholders, not verified.
 

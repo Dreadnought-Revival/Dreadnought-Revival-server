@@ -31,7 +31,13 @@
    }
   },
   "67043330": {
+   "description": {
+    "en": "After years of imprisonment on Ceres, the forgotten Jupiter Arms flagship, Fall of Troy is finally released from the asteroid’s icy hold. Determined to exact revenge on the corporation that condemned his shipmates to their celestial grave, the captain Hannibal Mao and his surviving crew emerge set on the destruction of Jupiter Arms. Turning their own lost flagship against them, he christens his new destroyer, Rise of Troy."
+   },
    "image": "UI_AssaultM_Troy.png",
+   "name": {
+    "en": "Rise of Troy"
+   },
    "subline": {
     "de": "Zerstörer",
     "en": "Destroyer",
@@ -957,6 +963,7 @@
   "67043375": {
    "description": {
     "de": "Heldenschiffe haben historische, vorkonfigurierte Ausrüstungsoptionen und tragen direkt zu euren Matchbelohnungen in Form von zusätzlicher freier XP bei, die ihr wiederum auf allen anderen Schiffen verwenden könnt. Ihr könnt sie zwar selbst nicht anpassen, jedoch dürft ihr ihr Aussehen auf allen kompatiblen Schiffsklassen in Form von Retrofits verwenden. Gemäß der Mythologie der Alten Erde war Herja eine der Walküren: Übernatürliche Wesen, die die Seelen auserwählter Krieger ins Jenseits geleiteten. In einer ähnlichen Manier führte der ursprüngliche Kapitän der Herja viele Transhumane in den Tod, indem er die explosive Kraft seines Schiffes geschickt ausnutzte. Mit ihren Strahlenwaffen, Raketen und dem Sprengimpuls ist die Herja ein einzigartiger, offensiver taktischer Kreuzer, den man auf keinen Fall unterschätzen sollte.",
+    "en": "Hero Ships are pre-configured loadouts of historic ships that contribute directly to your match rewards as Free XP that can be used for all other ships. They cannot be customized but will give you access to their appearance items for use on compatible ship classes. According to Old Earth mythology, Herja was one of the valkyries: supernatural beings who chose the mightiest warriors slain in combat, and guided their souls into the afterlife. In a similar fashion, the wily captain of the original Herja led many Transhumans to their deaths by expertly wielding her ship's explosive power. Featuring beam weaponry, missiles, and blast-pulse capability, the Herja is a unique, offense-oriented tactical cruiser that its enemies underestimate at their peril.",
     "es": "Las Naves héroe son cargas preconfiguradas de naves históricas que contribuyen directamente con tus recompensas de partidas como XP libre que se pueden utilizar para todas las otras naves. No se pueden personalizar pero te darán acceso a sus artículos de apariencia para utilizar en clases de naves compatibles. Según la mitología de la Vieja Tierra, el Herja fue una de las valquirias: seres supernaturales que eligieron a los guerreros más poderosos muertos en combate y guiaron sus almas al más allá. De forma similar, la capitana astuta del Herja original asesinó a muchos transhumanos al hacer un uso experto de la potencia explosiva de su nave. Con armamento de viga, misiles y capacidad de pulso, el Herja es un crucero táctico orientado a la ofensa que sus enemigos subestiman bajo su propia responsabilidad.",
     "fr": "Les vaisseaux de héros ont des configurations déjà établis provenant directement de l'histoire de leurs vaisseaux et vous permettent de gagner davantage d'XP libre que vous pourrez ensuite utiliser sur n'importe lequel de vos vaisseaux. Ils ne peuvent être personnalisés, mais vous donnent accès à un panel d'objets de personnalisations pour vos autres vaisseaux de la même classe compatibles. Selon la mythologie de la Vieille Terre, Herja était l'une des valkyries : créatures fantastiques qui choisissaient les meilleurs guerriers morts au combat, et guidaient leurs âmes au paradis. De la même façon, le capitaine du Herja original conduisit de nombreux Transhumains à leurs morts en abusant de la puissance explosive de son vaisseau. Incluant un armement à rayon, des missiles, et une capacité d'impulsion explosive, le Herja est un croiseur tactique offensif unique que ses ennemis continuent à sous-estimer à leurs plus grands périls.",
     "pl": "Okręty-bohaterowie to gotowe konfiguracje historycznych jednostek, które mają bezpośredni wpływ na Twoje nagrody za bitwy. Zdobyte z ich pomocą wolne PD można przeznaczyć na pozostałe okręty. Modyfikacja okrętów-bohaterów nie jest możliwa, ale elementy ich wyglądu można zastosować w jednostkach kompatybilnej klasy. Według mitologii Starej Ziemi, Herja była jedną z walkirii: nadprzyrodzonych istot, które wybierały najpotężniejszych wojowników poległych w walce i wprowadzały ich dusze w zaświaty. Sprytna kapitan oryginalnego okrętu Herja w podobny sposób odesłała w zaświaty wielu Syntetyków, wykorzystując do tego niezwykłą siłę swojej jednostki. Wyposażona w uzbrojenie wiązkowe, rakiety oraz impuls wysadzający Herja jest unikatowym, często niedocenianym przez wrogów okrętem do działań ofensywnych.",
@@ -1254,7 +1261,13 @@
    }
   },
   "67043390": {
+   "description": {
+    "en": "Jupiter Arms' experimental assault prototype for the later mass-produced Athos, the all-purpose warship that won the Battle of Atlantis, ending the Great Solar War.Held up after the War as a symbol of the Commonwealth’s victory against the Transhumans, the XA-5 was ‘reclaimed’ by its original engineer turned rogue, Anjali Das, and recommissioned at Sinley Bay as a training ship, nicknamed Tironis."
+   },
    "image": "UI_AssaultM_FTS.png",
+   "name": {
+    "en": "XA-5 Tironis"
+   },
    "subline": {
     "de": "Zerstörer",
     "en": "Destroyer",
@@ -1266,7 +1279,13 @@
    }
   },
   "67043391": {
+   "description": {
+    "en": "Captained by a pilot in Sinley Bay, the Fenrir ..."
+   },
    "image": "UI_AssaultL_Fenrir.png",
+   "name": {
+    "en": "Fenrir"
+   },
    "subline": {
     "de": "Zerstörer",
     "en": "Destroyer",
@@ -1288,6 +1307,9 @@
     "zh-cn": "轻型斥候T3英雄"
    },
    "image": "UI_ScoutL_Hermes.png",
+   "name": {
+    "en": "Hermes"
+   },
    "subline": {
     "de": "Korvette",
     "en": "Corvette",
@@ -1299,7 +1321,13 @@
    }
   },
   "67043393": {
+   "description": {
+    "en": "Convinced an extrastellar alien force is present and active, Captain Baron Roth IV patrols the Solar System in his heavily outfitted support vessel named the Marauder. While heavily armed, it is unclear whether the Marauder's weapons are fully functional or simply for intiimidation. Regardless, he has pledged himself as a noble defender against any hostile invaders."
+   },
    "image": "UI_SupportL_Marauder.png",
+   "name": {
+    "en": "Marauder"
+   },
    "subline": {
     "de": "Taktischer Kreuzer",
     "en": "Tactical Cruiser",
@@ -1311,7 +1339,13 @@
    }
   },
   "67043394": {
+   "description": {
+    "en": "Flagship of Admiral David Song, pirate turned hero of the Great Solar War who went on to rule New Singapore on Callisto as the Smuggler King; transforming it from a backwater outpost into one of the most vibrant colonies in the outer Solar System. Embodying both Song’s nobility and viciousness, the Tengshe is a feared presence on the battlefield."
+   },
    "image": "UI_DreadnoughtL_Dragon.png",
+   "name": {
+    "en": "Tengshe"
+   },
    "subline": {
     "de": "Dreadnought",
     "en": "Dreadnought",
