@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Dreadnought-Revival/Dreadnought-Revival-server/mmogbrain/remotehost"
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 )
@@ -333,6 +334,8 @@ type Matchmaker struct {
 	// online and not in a battle (see requiredMatchSize). Nil keeps the fixed
 	// size. main wires it to the Firmament hub's connected peers.
 	OnlinePlayers func() []string
+	// Remote places matches on community-run hosts; nil = local host only.
+	Remote RemoteHosts
 	// OnHostLost is told the players of a match whose battle server went
 	// away (endMatchWithNoHost), with the match's battle id, before their
 	// slots are freed. main wires it to the YA_ServerShutdown push.
@@ -630,6 +633,13 @@ type battleServerState struct {
 // readiness, which is an error so the caller logs it at debug and keeps using
 // the fixed-delay fallback.
 func (m *Matchmaker) instanceState(instanceID string) (battleServerState, error) {
+	if isRemoteInstance(instanceID) {
+		if m.Remote == nil {
+			return battleServerState{}, fmt.Errorf("remote instance with no remote hosts")
+		}
+		known, ready, running := m.Remote.State(instanceID)
+		return battleServerState{known: known, ready: ready, running: running}, nil
+	}
 	req, err := http.NewRequest(http.MethodGet,
 		fmt.Sprintf("%s/instances/%s", m.GameMgrURL, url.PathEscape(instanceID)), nil)
 	if err != nil {
@@ -1204,7 +1214,22 @@ func (m *Matchmaker) formMatchOfSize(gameMode string, tierMin int, fleetType int
 		// PvP queue's team size, which the mod's DNTeamAI balance runs with.
 		extra = append(extra, map[string]interface{}{"team_ai": pvpOnlyTeamAI})
 	}
-	serverIP, serverPort, instanceID, battleMatchID, err := m.requestGameInstance(launchMode, mapName, chosen.Path, playerIDs, fleetTierURLValue(fleetType), hostTeamSize, hostMaxPlayers, extra...)
+	// A PvE event's map is not on a remote host's list; those stay local.
+	var remoteSpec *remotehost.MatchSpec
+	if pveMap == nil && remotehost.Supports(launchMode, mapName) {
+		teamAI := ""
+		if pvpOnly {
+			teamAI = pvpOnlyTeamAI
+		}
+		remoteSpec = &remotehost.MatchSpec{Mode: launchMode, Map: mapName, FleetTier: fleetTierURLValue(fleetType),
+			TeamSize: hostTeamSize, TeamAI: teamAI, Players: playerIDs}
+		if hostTeamSize > 0 {
+			remoteSpec.MaxPlayers = hostMaxPlayers
+		}
+	}
+	hosted, err := m.startHost(remoteSpec, func() (string, int, string, string, error) {
+		return m.requestGameInstance(launchMode, mapName, chosen.Path, playerIDs, fleetTierURLValue(fleetType), hostTeamSize, hostMaxPlayers, extra...)
+	})
 	if err != nil {
 		// Rollback queue entries on failure
 		for _, e := range entries {
@@ -1214,7 +1239,10 @@ func (m *Matchmaker) formMatchOfSize(gameMode string, tierMin int, fleetType int
 		}
 		return fmt.Errorf("request game instance: %w", err)
 	}
-	serverIP = battleServerIPv4(serverIP, m.Log)
+	serverIP, serverPort, instanceID, battleMatchID := hosted.ip, hosted.port, hosted.instanceID, hosted.battleMatchID
+	if hosted.hostID == "" {
+		serverIP = battleServerIPv4(serverIP, m.Log)
+	}
 
 	// Record match in DB
 	matchID := uuid.New().String()
@@ -1233,6 +1261,12 @@ func (m *Matchmaker) formMatchOfSize(gameMode string, tierMin int, fleetType int
 	); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("insert match %s: %w", matchID, err)
+	}
+	if hosted.hostID != "" {
+		if _, err := tx.Exec(`UPDATE matches SET host_id=?, host_trial=? WHERE id=?`, hosted.hostID, hosted.trial, matchID); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("record the host of match %s: %w", matchID, err)
+		}
 	}
 	for i, e := range entries {
 		team := teams[i]
@@ -1453,6 +1487,12 @@ func matchTeam(gameMode string, i int) int {
 // running with nobody coming (see the YA_LeaveMatchmaking path in mmogbrain).
 func (m *Matchmaker) StopInstance(instanceID string) error {
 	if instanceID == "" {
+		return nil
+	}
+	if isRemoteInstance(instanceID) {
+		if m.Remote != nil {
+			m.Remote.Stop(instanceID)
+		}
 		return nil
 	}
 	req, err := http.NewRequest(http.MethodDelete,

@@ -417,6 +417,16 @@ func battleResultHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	// The checks remote hosts' results must pass, in log-only mode here
+	// (host_results.go): the local host is paid as before.
+	logLocalHostChecks("result", q)
+	payBattleResult(w, q, time.Now(), nil)
+}
+
+// payBattleResult records and pays one result; at is when it was reported
+// (a held result is paid later with its own time). paid, for a remote host's
+// result, receives what was granted.
+func payBattleResult(w http.ResponseWriter, q url.Values, at time.Time, paid *hostPayout) {
 	match := strings.TrimSpace(q.Get("match"))
 	// Not normalizedPlayerStatePID: it falls back to the default dev player,
 	// and a report with a bad pid must pay nobody.
@@ -427,7 +437,7 @@ func battleResultHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	num := func(k string) int { v, _ := strconv.Atoi(q.Get(k)); return v }
 	res := battleResult{
-		match: match, pid: pid, team: num("team"),
+		match: match, pid: pid, team: num("team"), paid: paid,
 		outcome: battleOutcome(num("team"), num("final")),
 		kills:   int32(num("kills")), deaths: int32(num("deaths")), assists: int32(num("assists")), damage: int32(num("damage")),
 	}
@@ -476,7 +486,7 @@ func battleResultHandler(w http.ResponseWriter, r *http.Request) {
 			_, readyAt := matchModeAndStart(currentMmogPlayerStateDB(), match)
 			secs := 0
 			if !readyAt.IsZero() {
-				secs = int(time.Since(readyAt).Seconds())
+				secs = int(at.Sub(readyAt).Seconds())
 			}
 			playXP, playCR = playTimeReward(params, scoringMode, secs, flownShipInfos(res.pid, res.ships))
 			rewards.ribbonCredits = 0
@@ -514,6 +524,9 @@ func battleResultHandler(w http.ResponseWriter, r *http.Request) {
 	if fresh {
 		if database := currentMmogPlayerStateDB(); database != nil {
 			recordRibbons(database, pid, ribbons)
+			if paid != nil {
+				paid.ribbons = ribbons
+			}
 			// The Statistics screen's score, healing, double kills, first
 			// strikes and time per ship type (match_statistics.go).
 			stats := matchStatValues(q, eventCounts, scoringMode, res.ships, matchPlaySeconds(database, match))
@@ -604,6 +617,7 @@ type battleResult struct {
 	fleetType                      int // EYFleetType of the match; 0 = match not found (pays Recruit)
 	kills, deaths, assists, damage int32
 	ships                          []string // loadout ids picked this match
+	paid                           *hostPayout
 }
 
 // recordBattleResult stores the result and grants its rewards in one
@@ -674,7 +688,15 @@ func recordBattleResult(res battleResult, rewards battleRewards) (credits, xp in
 	if err := grantBattleRewards(tx, res.pid, credits, rankXP(pools.shipXP), xp, pools.freeXPPaid()+hero.freeXP, ships, heroShipXP, unplayed, unplayedXP, matchEnd); err != nil {
 		return 0, 0, nil, false, err
 	}
-	return credits, xp, gains, true, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return credits, xp, gains, true, err
+	}
+	if res.paid != nil {
+		res.paid.fresh = true
+		res.paid.credits, res.paid.currentXP, res.paid.freeXP = credits, rankXP(pools.shipXP), pools.freeXPPaid()+hero.freeXP
+		res.paid.shipXP = gains
+	}
+	return credits, xp, gains, true, nil
 }
 
 // matchFleetType is the EYFleetType of the match a result was reported for,

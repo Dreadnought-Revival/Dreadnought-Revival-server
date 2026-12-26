@@ -127,6 +127,7 @@ func adminAPIOverview(w http.ResponseWriter, _ *http.Request) {
 		"queued":              count(`SELECT COUNT(*) FROM queue_entries WHERE status='waiting'`),
 		"instances":           len(instances),
 		"instances_crashed":   crashed,
+		"host_requests":       count(`SELECT COUNT(*) FROM match_hosts WHERE state='pending'`),
 		"matches_24h":         count(`SELECT COUNT(*) FROM matches WHERE created_at >= ?`, sinceRFC),
 		"matches_total":       count(`SELECT COUNT(*) FROM matches`),
 		"results_24h":         count(`SELECT COUNT(*) FROM battle_results WHERE created_at >= ?`, since),

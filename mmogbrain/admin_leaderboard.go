@@ -46,7 +46,7 @@ func adminAPILeaderboard(w http.ResponseWriter, r *http.Request) {
 		FROM battle_result_stats s
 		JOIN battle_results r ON r.match_id = s.match_id AND r.user_id = s.user_id
 		JOIN matches m ON m.battle_match_id = r.match_id
-		WHERE s.stat = 'score' AND s.value > 0 AND r.fleet_type BETWEEN 1 AND 3
+		WHERE s.stat = 'score' AND s.value > 0 AND r.fleet_type BETWEEN 1 AND 3 AND m.host_trial = 0
 		GROUP BY m.game_mode, r.fleet_type ORDER BY m.game_mode, r.fleet_type`)
 	if err != nil {
 		writeAdminError(w, http.StatusInternalServerError, err.Error())

@@ -758,7 +758,7 @@ func appendMmogConnectFields(b []byte, status mmogMatchmakingStatus) []byte {
 	// ("Login request: ..." in the host log). DN_CONNECT_PID=0 turns it off.
 	// GUESS until that host log line shows ?DNPID= arriving.
 	if connect != "" && status.playerPID != "" && os.Getenv("DN_CONNECT_PID") != "0" {
-		connect += "?DNPID=" + status.playerPID
+		connect += "?DNPID=" + connectPlayerID(status.matchID, status.playerPID)
 	}
 	// The player's NAME, for the same reason: the host's stock
 	// AGameMode::InitNewPlayer takes ParseOption(Options, "Name") and, when it is

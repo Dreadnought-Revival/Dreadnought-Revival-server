@@ -784,6 +784,89 @@ var migrations = []string{
 		path             TEXT NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS client_offline_logs_user ON client_offline_logs(user_id, id)`,
+	// Remote match hosts (package remotehost, 2026-12-24). Host-supplied text is
+	// bounded before it is stored.
+	`CREATE TABLE IF NOT EXISTS match_hosts (
+		id             TEXT PRIMARY KEY,
+		pubkey         TEXT NOT NULL UNIQUE,
+		owner          TEXT NOT NULL,
+		owner_name     TEXT NOT NULL DEFAULT '',
+		state          TEXT NOT NULL,
+		paused_from    TEXT NOT NULL DEFAULT '',
+		pause_reason   TEXT NOT NULL DEFAULT '',
+		note           TEXT NOT NULL DEFAULT '',
+		operator_run   INTEGER NOT NULL DEFAULT 0,
+		max_matches    INTEGER NOT NULL DEFAULT 0,
+		draining       INTEGER NOT NULL DEFAULT 0,
+		info           TEXT NOT NULL DEFAULT '{}',
+		approved_hw    TEXT NOT NULL DEFAULT '',
+		approved_files TEXT NOT NULL DEFAULT '',
+		approved_ip    TEXT NOT NULL DEFAULT '',
+		ip             TEXT NOT NULL DEFAULT '',
+		country        TEXT NOT NULL DEFAULT 'unknown',
+		provider       TEXT NOT NULL DEFAULT 'unknown',
+		rtt_ms         REAL NOT NULL DEFAULT 0,
+		loss_pct       REAL NOT NULL DEFAULT 0,
+		udp_ok         INTEGER NOT NULL DEFAULT 0,
+		measured_at    TEXT NOT NULL DEFAULT '',
+		changed        TEXT NOT NULL DEFAULT '',
+		requested_at   TEXT NOT NULL,
+		decided_at     TEXT NOT NULL DEFAULT '',
+		decided_by     TEXT NOT NULL DEFAULT '',
+		last_seen      TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE TABLE IF NOT EXISTS match_host_orders (
+		order_id        TEXT PRIMARY KEY,
+		host_id         TEXT NOT NULL,
+		battle_match_id TEXT NOT NULL,
+		port            INTEGER NOT NULL,
+		ready           INTEGER NOT NULL DEFAULT 0,
+		created_at      TEXT NOT NULL,
+		ended_at        TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX IF NOT EXISTS match_host_orders_host ON match_host_orders(host_id, ended_at)`,
+	// The id a player has in one remote match instead of the permanent one.
+	`CREATE TABLE IF NOT EXISTS match_host_aliases (
+		battle_match_id TEXT NOT NULL,
+		user_id         TEXT NOT NULL,
+		alias           TEXT NOT NULL UNIQUE,
+		PRIMARY KEY (battle_match_id, user_id)
+	)`,
+	// What each result from a remote host paid, to be able to take it back.
+	`CREATE TABLE IF NOT EXISTS match_host_payouts (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		host_id    TEXT NOT NULL,
+		match_id   TEXT NOT NULL,
+		user_id    TEXT NOT NULL,
+		kind       TEXT NOT NULL,
+		credits    INTEGER NOT NULL DEFAULT 0,
+		free_xp    INTEGER NOT NULL DEFAULT 0,
+		current_xp INTEGER NOT NULL DEFAULT 0,
+		ship_xp    TEXT NOT NULL DEFAULT '{}',
+		ribbons    TEXT NOT NULL DEFAULT '{}',
+		created_at TEXT NOT NULL DEFAULT (datetime('now')),
+		undone_at  TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX IF NOT EXISTS match_host_payouts_host ON match_host_payouts(host_id, created_at)`,
+	// Results from remote hosts above the caps: not paid until released.
+	`CREATE TABLE IF NOT EXISTS match_host_held (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		host_id    TEXT NOT NULL,
+		match_id   TEXT NOT NULL,
+		user_id    TEXT NOT NULL,
+		kind       TEXT NOT NULL,
+		query      TEXT NOT NULL,
+		reasons    TEXT NOT NULL,
+		status     TEXT NOT NULL DEFAULT 'held',
+		created_at TEXT NOT NULL DEFAULT (datetime('now')),
+		decided_at TEXT NOT NULL DEFAULT '',
+		decided_by TEXT NOT NULL DEFAULT '',
+		UNIQUE (match_id, user_id, kind)
+	)`,
+	`ALTER TABLE matches ADD COLUMN host_id TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE matches ADD COLUMN host_trial INTEGER NOT NULL DEFAULT 0`,
+	// The dashboard compares a host's payouts with the clients' reward records.
+	`CREATE INDEX IF NOT EXISTS client_telemetry_battle ON client_telemetry(battle_id, user_id)`,
 }
 
 func Open(path string) (*sql.DB, error) {

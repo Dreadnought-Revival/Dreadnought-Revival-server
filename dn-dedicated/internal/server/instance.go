@@ -58,6 +58,12 @@ type LaunchConfig struct {
 	Verbose bool
 	// LogTo receives the child's forwarded output. Defaults to os.Stderr.
 	LogTo io.Writer
+
+	// MatchID overrides the generated match id (a remote host is told its id
+	// by the main server).
+	MatchID string
+	// Env is extra environment for this process only (name=value).
+	Env []string
 }
 
 // mockMatchDuration is how long a mock instance pretends to run before it
@@ -419,7 +425,7 @@ func Launch(cfg LaunchConfig) (*Instance, error) {
 
 	inst := &Instance{
 		ID:         ids.New(),
-		MatchID:    ids.New(),
+		MatchID:    matchID(cfg),
 		Port:       cfg.Port,
 		GameMode:   cfg.GameMode,
 		MapName:    cfg.Map.Name,
@@ -459,7 +465,7 @@ func Launch(cfg LaunchConfig) (*Instance, error) {
 	// environment down to the engine's own children (UnrealCEFSubProcess,
 	// verified in /proc/<pid>/environ), which is how Stop finds and kills the
 	// whole tree -- see killTaggedProcesses.
-	cmd.Env = append(buildEnv(cfg), instanceEnvKey+"="+inst.ID)
+	cmd.Env = append(append(buildEnv(cfg), cfg.Env...), instanceEnvKey+"="+inst.ID)
 
 	// A log file that cannot be created is reported and then tolerated: losing
 	// the log is much less bad than refusing to host the match.
@@ -615,7 +621,7 @@ func newMockInstance(cfg LaunchConfig, reason string) *Instance {
 	}
 	inst := &Instance{
 		ID:         ids.New(),
-		MatchID:    ids.New(),
+		MatchID:    matchID(cfg),
 		Port:       cfg.Port,
 		GameMode:   cfg.GameMode,
 		MapName:    cfg.Map.Name,
@@ -643,6 +649,13 @@ func newMockInstance(cfg LaunchConfig, reason string) *Instance {
 		close(inst.done)
 	}()
 	return inst
+}
+
+func matchID(cfg LaunchConfig) string {
+	if cfg.MatchID != "" {
+		return cfg.MatchID
+	}
+	return ids.New()
 }
 
 // useWine reports whether the binary should be run through Wine. On Windows the

@@ -35,6 +35,8 @@ SERVER COMMANDS
             Steam client. Ctrl+C stops it.
   serve     Run the HTTP control plane (game-manager compatible) so matches can
             be requested over the API, e.g. by mmogbrain's matchmaker.
+  agent     Host matches for a main server on another machine (Linux):
+            "agent setup", "agent doctor", "agent run". See REMOTE-HOSTS.md.
 
 CLIENT COMMANDS (talk to a running "serve")
   start     Request a new battle server.
@@ -77,6 +79,8 @@ func main() {
 		err = cmdModes(os.Args[2:])
 	case "args":
 		err = cmdArgs(os.Args[2:])
+	case "agent":
+		err = cmdAgent(os.Args[2:])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return

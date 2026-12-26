@@ -29,6 +29,7 @@
     Object.entries(o.services || {}).sort().forEach(([n, ok]) => { if (!ok) alerts.push(alertRow('bad', 'Service down', `${n} is not answering its health check.`, link('Logs', 'logs'))); });
     if (o.control_plane_error) alerts.push(alertRow('bad', 'Control plane', o.control_plane_error, link('Battle servers', 'instances')));
     if (o.instances_crashed) alerts.push(alertRow('bad', 'Crashed battle server', `${fmt(o.instances_crashed)} running host${o.instances_crashed === 1 ? ' has' : 's have'} crashed.`, link('Battle servers', 'instances')));
+    if (o.host_requests) alerts.push(alertRow('warn', 'Match host requests', `${fmt(o.host_requests)} waiting for your decision.`, link('Match hosts', 'hosts')));
     if (rs && rs.pending) alerts.push(alertRow('warn', 'Restart pending', rs.stage === 'restarting' ? 'mmogbrain is restarting now.' : `Waiting for the battle servers to finish${rs.hold_matches ? '; new matches are held' : ''}.`));
     $('ovAlerts').replaceChildren(...(alerts.length ? alerts : [alertRow('good', 'All clear', 'Every service answers and no running battle server has crashed.')]));
 
@@ -44,6 +45,7 @@
     );
     setBadge('instances', o.instances, !o.instances_crashed);
     setBadge('queue', o.queued, true);
+    setBadge('hosts', o.host_requests);
     $('sideFoot').textContent = 'mmogbrain up ' + duration(o.uptime_seconds);
 
     $('ovServices').replaceChildren(...Object.entries(o.services || {}).sort().map(([n, ok]) =>

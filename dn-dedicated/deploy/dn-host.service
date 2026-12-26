@@ -1,0 +1,17 @@
+# A user unit: runs as your own account, never as root.
+#   cp dn-host.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now dn-host
+#   sudo loginctl enable-linger "$USER"    # keep it running when logged out
+[Unit]
+Description=Dreadnought community match host
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/dn-dedicated agent run
+Restart=always
+RestartSec=30
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

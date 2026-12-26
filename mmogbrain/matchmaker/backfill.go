@@ -1,6 +1,7 @@
 package matchmaker
 
 import (
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -162,12 +163,16 @@ func (m *Matchmaker) backfill(gameMode string, tierMin, fleetType int, pvpOnly b
 			if pvp && !backfillKeepsBalance(bm.teams[1], bm.teams[2], t, len(g)) {
 				continue
 			}
+			if !m.mayJoinHost(bm.id, g) {
+				continue
+			}
 			target, team = bm, t
 			break
 		}
 		if target == nil {
 			continue
 		}
+		m.addHostPlayers(target.id, g)
 		for _, e := range g {
 			if _, err := m.DB.Exec(`INSERT OR REPLACE INTO match_slots(match_id,user_id,team) VALUES(?,?,?)`, target.id, e.UserID, team); err != nil {
 				return placed, fmt.Errorf("backfill slot for %s: %w", e.UserID, err)
@@ -211,4 +216,38 @@ func absInt(v int) int {
 		return -v
 	}
 	return v
+}
+
+// remoteMatch is the host and battle server id of a match on a remote host.
+func (m *Matchmaker) remoteMatch(matchID string) (hostID, battleMatchID string) {
+	if m.Remote == nil {
+		return "", ""
+	}
+	var h, b sql.NullString
+	if err := m.DB.QueryRow(`SELECT host_id, battle_match_id FROM matches WHERE id=?`, matchID).Scan(&h, &b); err != nil {
+		return "", ""
+	}
+	return h.String, b.String
+}
+
+// mayJoinHost: a party is not put into a match on its own host, nor on one
+// that no longer takes players.
+func (m *Matchmaker) mayJoinHost(matchID string, group []queueEntry) bool {
+	hostID, _ := m.remoteMatch(matchID)
+	return hostID == "" || m.Remote.JoinAllowed(hostID, userIDs(group))
+}
+
+// addHostPlayers gives late joiners of a remote match their ids for it.
+func (m *Matchmaker) addHostPlayers(matchID string, group []queueEntry) {
+	if hostID, battleMatchID := m.remoteMatch(matchID); hostID != "" {
+		m.Remote.AddPlayers(battleMatchID, userIDs(group))
+	}
+}
+
+func userIDs(group []queueEntry) []string {
+	ids := make([]string, len(group))
+	for i, e := range group {
+		ids[i] = e.UserID
+	}
+	return ids
 }

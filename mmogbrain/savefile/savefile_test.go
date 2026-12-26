@@ -19,7 +19,8 @@ import (
 var staysOnServer = []string{
 	"admin_audit", "admin_bans", "admin_chat_mutes", "admin_metrics_samples", "admin_player_notes",
 	"chat_messages", "client_crashes", "client_logs", "client_offline_logs", "client_reports", "client_telemetry",
-	"fair_play_reviews", "market_price_overrides", "market_sales", "match_members", "match_slots", "matches",
+	"fair_play_reviews", "market_price_overrides", "market_sales",
+	"match_host_aliases", "match_host_held", "match_host_orders", "match_host_payouts", "match_hosts", "match_members", "match_slots", "matches",
 	"player_clock", "player_friends", "player_ignores", "player_queue_prefs", "queue_entries",
 	"schema_versions", "server_flags", "staff", "staff_sessions", "techtree_cost_overrides",
 	"tune_draft", "tune_versions",

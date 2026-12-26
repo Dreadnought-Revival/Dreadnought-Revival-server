@@ -153,6 +153,8 @@ type StartOptions struct {
 	Players    []string
 	ExtraArgs  []string
 	URLOptions []string
+	MatchID    string   // "" = generated
+	Env        []string // extra environment for this process
 }
 
 // Start launches a battle server and begins supervising it.
@@ -205,6 +207,8 @@ func (m *Manager) Start(opts StartOptions) (*Instance, error) {
 		Verbose:       m.cfg.Verbose,
 		LogTo:         m.cfg.LogTo,
 		EngineLogCmds: m.cfg.EngineLogCmds,
+		MatchID:       opts.MatchID,
+		Env:           opts.Env,
 	})
 	if err != nil {
 		m.releasePort(port)

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -121,6 +122,13 @@ func battleHavocHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	logLocalHostChecks("havoc", q) // host_results.go
+	payHavocRun(w, q, nil)
+}
+
+// payHavocRun records one Havoc run and pays its milestones. paid, for a
+// remote host's run, receives what was granted.
+func payHavocRun(w http.ResponseWriter, q url.Values, paid *hostPayout) {
 	pid := protocol.NormalizePlayerPID(q.Get("pid"))
 	match := strings.TrimSpace(q.Get("match"))
 	score64, errScore := strconv.ParseInt(q.Get("score"), 10, 32)
@@ -155,6 +163,10 @@ func battleHavocHandler(w http.ResponseWriter, r *http.Request) {
 		logrus.WithError(err).WithFields(logrus.Fields{"match": match, "player": pid}).Error("havoc: run not recorded")
 		http.Error(w, "not recorded", http.StatusInternalServerError)
 		return
+	}
+	if paid != nil {
+		paid.fresh = true
+		paid.credits, paid.freeXP = payout.credits, payout.freeXP
 	}
 	reset := havocWeekStart(now).AddDate(0, 0, 7).Unix()
 	logrus.WithFields(logrus.Fields{"match": match, "player": pid, "score": score, "waves": waves,

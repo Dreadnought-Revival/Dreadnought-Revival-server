@@ -79,6 +79,7 @@ func leaderboardRows(mode string, fleetTier int32, from, to string) []leaderboar
 		JOIN battle_results r ON r.match_id = s.match_id AND r.user_id = s.user_id
 		JOIN matches m ON m.battle_match_id = r.match_id
 		WHERE s.stat = 'score' AND m.game_mode = ? COLLATE NOCASE AND r.fleet_type = ?
+		  AND m.host_trial = 0
 		  AND r.user_id NOT IN (SELECT user_id FROM admin_bans)`
 	args := []any{mode, fleetTier}
 	if from != "" {

@@ -239,6 +239,24 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// HostURLOptions builds a match's map-URL options from the same typed, bounded
+// fields POST /instances takes; the remote-host agent uses it too. teamAI ""
+// leaves it out.
+func HostURLOptions(fleetTier, teamSize, maxPlayers int, teamAI string) ([]string, error) {
+	opts, err := hostURLOptions(fleetTier, teamSize, maxPlayers)
+	if err != nil {
+		return nil, err
+	}
+	if teamAI != "" {
+		opt, err := teamAIURLOption(teamAI)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, opt)
+	}
+	return opts, nil
+}
+
 // hostURLOptions is the map-URL options of a request: the fleet tier, and a
 // team size with the player limit that fits it (see the request fields).
 func hostURLOptions(fleetTier, teamSize, maxPlayers int) ([]string, error) {

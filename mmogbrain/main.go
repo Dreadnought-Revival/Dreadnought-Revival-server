@@ -110,11 +110,16 @@ func main() {
 	configureMatchAutoscale(mm, log)
 	applyModeSettings(database, mm, log) // dashboard overrides (mode_settings.go)
 	startServerChatOnlineCount()         // server_chat.go
+	// Community-run match hosts (remote_hosts.go): used only once one is
+	// approved on the dashboard.
+	configureRemoteHosts(secret, dbPath, log)
+	mm.Remote = remoteHosts
 	mm.Start()
 	defer mm.Stop()
 
 	adminKey := requireAdminKey(log)
 	r := newRouter(h, secret, adminKey, getenv("INTERNAL_API_KEY", adminKey), log)
+	serveRemoteHosts(r)
 	// Admin dashboard: bans are forwarded to the auth server, and the load
 	// is sampled for the metrics tab (admin_moderation.go, admin_metrics.go).
 	adminDash.authURL = getenv("AUTH_URL", "http://127.0.0.1:8081")
