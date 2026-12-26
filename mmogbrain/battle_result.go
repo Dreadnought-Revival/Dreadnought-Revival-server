@@ -343,9 +343,10 @@ func (r battleRewards) poolsFor(outcome string, kills int32, fleetType int) matc
 // (a hero's share is paid on its own list, heroRewards). Boosters on top.
 func (r battleRewards) finalPoolsFor(outcome string, fleetType int) matchPools {
 	crBase, crPerf := r.final.creditParts(fleetType)
+	xpBase := partOf(r.final.playXP, r.eventXP) // play time is Base Reward, the rest Performance
 	p := matchPools{
 		credits: r.boost(crBase, crPerf, boostedCredits, outcome, fleetType, creditPoolLayout),
-		shipXP:  r.boost(r.eventXP, 0, boostedShipXP, outcome, fleetType, xpPoolLayout),
+		shipXP:  r.boost(xpBase, r.eventXP-xpBase, boostedShipXP, outcome, fleetType, xpPoolLayout),
 	}
 	// The fleet free XP bonus is the free XP list's Scoring line, with the
 	// free XP boosters on top. FIXED 2026-12-21: it was in FreeXPFleetBonus /
@@ -495,6 +496,9 @@ func payBattleResult(w http.ResponseWriter, q url.Values, at time.Time, paid *ho
 				score:      int32(num("score")),
 				credits:    int32(num("event_credits")) + playCR + ribbonCR,
 				matchEndXP: matchEndRibbonXP(scoringMode),
+
+				playXP:      playXP,
+				playCredits: playCR,
 			}
 			eomXP = playXP
 			rewards = rewards.withEventXP(eventXP + playXP + ribbonXP)

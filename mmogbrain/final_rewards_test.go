@@ -27,10 +27,56 @@ func TestFinalRulesCreditBuckets(t *testing.T) {
 			t.Errorf("score %d fleet %d: credits %d + %d, want %d + %d", c.score, c.fleet, base, perf, c.base, c.perfMin)
 		}
 	}
-	// Extra credits (host events, play time, ribbons) go to performance.
+	// Extra credits (host events, ribbons) go to performance, play time's to
+	// base: PlayTime is RewardCategory 1 in the final table.
 	f := &finalRules{params: p, score: 0, credits: 130}
 	if base, perf := f.creditParts(1); base != 650 || perf != 130 {
 		t.Errorf("extra credits: %d + %d, want 650 + 130", base, perf)
+	}
+	f = &finalRules{params: p, score: 0, credits: 130, playCredits: 100}
+	if base, perf := f.creditParts(1); base != 750 || perf != 30 {
+		t.Errorf("play time credits: %d + %d, want 750 + 30", base, perf)
+	}
+}
+
+// Base Reward and Performance Reward split the scored XP by RewardCategory
+// (0x5AD140): of the rows the host scores only PlayTime is Base. The split
+// never changes what is paid.
+func TestFinalRulesBaseAndPerformance(t *testing.T) {
+	for _, row := range []string{"MatchEnd", "PlayTime"} {
+		r, ok := findOriginalScoringRow(row)
+		if !ok || r.RewardCategory == nil || *r.RewardCategory != 1 {
+			t.Errorf("%s: RewardCategory is not 1 (Base)", row)
+		}
+	}
+	p := originalScoringParams()
+	for _, c := range []struct{ eventXP, playXP, base int32 }{
+		{2285, 685, 685},
+		{500, 0, 0},     // no play time
+		{300, 300, 300}, // play time only
+		{100, 300, 100}, // a capped total: never a negative performance
+	} {
+		split, all := battleRewards{}.withEventXP(c.eventXP), battleRewards{}.withEventXP(c.eventXP)
+		split.final = &finalRules{params: p, score: 1500, credits: 200, matchEndXP: 200, playXP: c.playXP, playCredits: 60}
+		all.final = &finalRules{params: p, score: 1500, credits: 200, matchEndXP: 200}
+		for fleet := 1; fleet <= 3; fleet++ {
+			for _, outcome := range []string{"win", "loss"} {
+				got, before := split.poolsFor(outcome, 0, fleet), all.poolsFor(outcome, 0, fleet)
+				if b, q := got.shipXP[xpPoolLayout.base], got.shipXP[xpPoolLayout.performance]; b != c.base || q != c.eventXP-c.base {
+					t.Errorf("%+v: ship XP base %d performance %d, want %d and %d", c, b, q, c.base, c.eventXP-c.base)
+				}
+				if got.shipXP.total() != before.shipXP.total() || got.creditTotal() != before.creditTotal() ||
+					got.freeXPPaid() != before.freeXPPaid() || rankXP(got.shipXP) != rankXP(before.shipXP) {
+					t.Errorf("%+v %s fleet %d: the split changed what is paid", c, outcome, fleet)
+				}
+				for flown := 1; flown <= 5; flown++ {
+					s := perFlownShipPools(got.shipXP, flown)
+					if s[1]+s[2] != s[0] || s[1] < 0 || s[2] < 0 {
+						t.Errorf("%+v, %d ships flown: base %d + performance %d, want %d", c, flown, s[1], s[2], s[0])
+					}
+				}
+			}
+		}
 	}
 }
 

@@ -28,6 +28,13 @@ import (
 //     1 + CRVetMlt% = 1.5, Legendary 1 + CRLegMlt% = 1.8). 650 x fleet is the
 //     base, the rest is performance -- plus the per-event credits the host
 //     awarded, play time credits and ribbon credits.
+//   - the rewards page's Base Reward and Performance Reward lines split the
+//     scored XP and credits by each event's RewardCategory
+//     (AssignScoringReward 0x5AD140 -> 0x5A55B0 XP, 0x5A5540 credits). In the
+//     final table only MatchEnd and PlayTime are Base (1); every other row is
+//     Performance (2). FIXED 2026-12-26: all ship XP was sent as base, so its
+//     Performance Reward always read 0, and play time credits were sent as
+//     performance. The totals were right and stay the same.
 //   - boosters and Elite on top, as before (boosters.go).
 //
 // Replaced: the placeholder base (1500/750 credits, 1000/500 XP, per kill),
@@ -56,6 +63,10 @@ type finalRules struct {
 	score      int32 // the player's final match score
 	credits    int32 // host event credits + play time credits + ribbon credits
 	matchEndXP int32 // the MatchEnd ribbon XP in this mode, per fleet ship
+
+	// Play time's part of the scored XP and of credits: the only scored part
+	// that is Base Reward (RewardCategory 1), see above.
+	playXP, playCredits int32
 }
 
 // creditBucket is the CrBuckets amount for a final score: the first bucket
@@ -156,14 +167,21 @@ func matchEndRibbonXP(mode string) int32 {
 }
 
 // finalCreditParts is the credit Scoring line under the final rules: base =
-// the lowest bucket times the fleet multiplier, performance = the rest of the
-// score's bucket (same multiplier) plus the extra credits.
+// the lowest bucket times the fleet multiplier plus the play time credits,
+// performance = the rest of the score's bucket (same multiplier) plus the
+// other extra credits. GUESS: how the original split the bucket is not known.
 func (f *finalRules) creditParts(fleetType int) (base, performance int32) {
 	p := f.params
 	pct := p.fleetCreditPct(fleetType)
 	scale := func(v int32) int32 { return int32(math.Round(float64(v) * float64(pct) / 100)) }
 	floor := p.creditBucket(0)
-	return scale(floor), scale(p.creditBucket(f.score)) - scale(floor) + f.credits
+	play := partOf(f.playCredits, f.credits)
+	return scale(floor) + play, scale(p.creditBucket(f.score)) - scale(floor) + f.credits - play
+}
+
+// partOf is part, kept within 0..whole.
+func partOf(part, whole int32) int32 {
+	return max(0, min(part, whole))
 }
 
 func itoa32(v int32) string { return strconv.Itoa(int(v)) }

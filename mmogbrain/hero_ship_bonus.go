@@ -71,6 +71,8 @@ func perFlownShipPools(match rewardPools, flown int) rewardPools {
 		for i := range p {
 			p[i] /= int32(flown)
 		}
+		// Base + performance is the Scoring line, also after rounding down.
+		p[xpPoolLayout.performance] = p[xpPoolLayout.scoring] - p[xpPoolLayout.base]
 	}
 	return p
 }
