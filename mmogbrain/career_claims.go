@@ -13,9 +13,13 @@ import (
 // "goal : claiming stage 0 failed: error" and a player could not progress
 // from Recruit to Captain (operator, 2026-09-28).
 //
-// Request (0x2A16860): RT, id (goal id string), stage (int, 1-BASED: the
-// first claim of a goal sends stage=1 -- measured 2026-09-28, the server read
-// stage=1 while the client logged it as "stage 0").
+// Request (0x2A16860): RT, id (goal id string), stage (int, 0-BASED: the
+// client sends its last claimed stage + 1, 0x5569A0). CORRECTED 2026-12-25:
+// this said 1-based, measured while we told the client "0" for a goal nobody
+// had claimed. The client's "nothing claimed" is -1 (0x540320), so it took the
+// first stage as already claimed: it asked for stage 1 once the SECOND target
+// was reached, was paid the first reward, and could never claim a last stage
+// (all 241 checked claims of 2026-12-25 fit; goals with one stage had none).
 //
 // Reply, read by the response dispatcher (0x2A30368, verified):
 //
@@ -28,7 +32,7 @@ import (
 // The client also checks the stage against its own count ("claimed stage %d
 // is bigger than current stage %d + 1" / "smaller than current stage"). That
 // count is claimed_stage in the career progression reply, which was always
-// "0"; it now comes from player_career_claims -- the number of stages claimed.
+// "0"; it now comes from player_career_claims (careerGoalLastClaimedStage).
 func buildMmogClaimCareerGoalPayload(playerPID string, payload []byte) []byte {
 	pid := normalizedPlayerStatePID(playerPID)
 	goalID := protocol.FirstNonEmptyString(payload, "id", "Id", "goalId")
@@ -72,10 +76,9 @@ func buildMmogClaimCareerGoalPayload(playerPID string, payload []byte) []byte {
 }
 
 // claimCareerGoalStage validates and records one claim and pays its reward.
-// stage is the client's 1-based stage number. It returns "ok" or the reason it
-// refused, and the free XP it granted.
-func claimCareerGoalStage(pid, goalID string, wireStage int32) (status string, freeXP int32) {
-	stage := wireStage - 1 // index into goal.stages
+// stage is the client's 0-based stage number, the index into goal.stages. It
+// returns "ok" or the reason it refused, and the free XP it granted.
+func claimCareerGoalStage(pid, goalID string, stage int32) (status string, freeXP int32) {
 	var goal *careerGoal
 	for _, g := range careerGoalsConfig() {
 		if g.id == goalID {
@@ -153,4 +156,17 @@ func careerGoalClaimedStages(pid, goalID string) int32 {
 	_ = database.QueryRow(`SELECT claimed_stages FROM player_career_claims WHERE user_id=? AND goal_id=?`,
 		normalizedPlayerStatePID(pid), goalID).Scan(&n)
 	return n
+}
+
+// careerGoalLastClaimedStage is claimed_stage as the client counts it: the
+// 0-based number of the last claimed stage, -1 when none is (0x540320).
+//
+// The helper goal UnlockAllModes counts as claimed: nobody can claim it, and
+// the client's "is there something to claim" walk (0x539A00) and its first
+// unfinished goal (0x53EB90) look at goals of every category.
+func careerGoalLastClaimedStage(pid, goalID string) int32 {
+	if goalID == "UnlockAllModes" {
+		return 0
+	}
+	return careerGoalClaimedStages(pid, goalID) - 1
 }

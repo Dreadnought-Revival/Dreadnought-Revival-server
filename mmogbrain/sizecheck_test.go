@@ -95,7 +95,9 @@ var targetSizes = map[string]int{
 	// booster parser, FUN_142a65fe0 -> FUN_142a66500).
 	"YA_GetBoosterData": 4047,
 	// 382 -> 1257 (+875): one progress entry per goal of the rebuilt careers.
-	"YA_GetCareerProgression": 1257,
+	// 1257 -> 1272 (2026-12-25): claimed_stage is "-1", not "0", for the 15
+	// goals nobody has claimed yet; the client counts claimed stages from 0.
+	"YA_GetCareerProgression": 1272,
 	// 277 -> 265 (-12): root "result" is now the ARRAY of {GameMode, TimeSpan,
 	// Score} the reply's reader (dispatcher 0x2A25B4B -> 0x2A73250) parses --
 	// HAVOC LIFETIME / LIFETIMESUM / WEEKLY (havoc.go) -- instead of a
