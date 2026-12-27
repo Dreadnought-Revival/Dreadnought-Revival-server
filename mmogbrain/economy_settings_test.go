@@ -80,7 +80,7 @@ func TestAdminContractGPRewardSetting(t *testing.T) {
 	}
 }
 
-// A new account starts with 10000 GP (operator 2026-11-07).
+// A new account starts with 250000 GP (operator 2026-12-27).
 func TestNewPlayerStartsWithGP(t *testing.T) {
 	database := useTempMmogPlayerStateDB(t)
 	const pid = "0a0b0c0d0e0f40108011aabbccddeeff"
@@ -88,7 +88,7 @@ func TestNewPlayerStartsWithGP(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := mmogPlayerStateForPID(pid)
-	if st.premiumCurrency != 10000 || st.softCurrency != 10000 {
-		t.Errorf("new player: %d GP, %d credits; want 10000 and 10000", st.premiumCurrency, st.softCurrency)
+	if st.premiumCurrency != 250000 || st.softCurrency != 10000 {
+		t.Errorf("new player: %d GP, %d credits; want 250000 and 10000", st.premiumCurrency, st.softCurrency)
 	}
 }

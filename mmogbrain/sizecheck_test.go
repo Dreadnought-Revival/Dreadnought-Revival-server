@@ -442,7 +442,8 @@ var targetSizes = map[string]int{
 	// match after every login.
 	// 26209 -> 26213 (+4): a new player starts with 10000 GP (operator
 	// 2026-11-07), so Points is "10000" instead of "0".
-	"YA_PlayerGet": 26213,
+	// 26213 -> 26214 (+1): "250000" since 2026-12-27 (operator).
+	"YA_PlayerGet": 26214,
 	// +56 on 2026-08-04: each of the four fleet loadout entries gained m_shipId
 	// (14 bytes x 4). Without it the hangar loaded the LIGHT bay for every owned
 	// ship -- all four starters are Mediums -- while tech tree ships, which

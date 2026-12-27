@@ -103,9 +103,9 @@ func currentMmogPlayerStateDB() *sql.DB {
 }
 
 // newPlayerPremiumCurrency is the GP a new account starts with (operator
-// 2026-11-07; was 0). Existing accounts keep their balance. The legacy
+// 2026-12-27; was 10000 since 2026-11-07, 0 before). Existing accounts keep their balance. The legacy
 // progression handler (handlers.go) seeds the same.
-const newPlayerPremiumCurrency = 10000
+const newPlayerPremiumCurrency = 250000
 
 func defaultMmogPlayerState(playerPID string) mmogPlayerState {
 	return mmogPlayerState{
