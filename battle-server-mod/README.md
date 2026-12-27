@@ -236,6 +236,20 @@ Log: `eom transition: controller … held for 3000 ms`, then
 `eom transition: ClientStartEndOfMatchTransition sent … (deferred)` and
 `eom stats: sent … (empty, deferred)`.
 
+**The host's own local player goes last (2026-12-27).** Its flow unloads the map
+sublevels on the host, and the engine passes that on to every client
+(`LogLevel: ActivateLevel … 0 0 0`, one line per player controller); at its
+`LoadLevel`/`LoadContent` stage the host's ships leave the world. It used to
+run at once while the players were held 3 s, so in 2020 of 2044 client match
+ends the map was unloaded before the client's own flow began (ships leaving the
+world too in 1638). It now runs right after the players' transitions, behind
+their black screen. Reported as "ship tumbles across screen"; that the teardown
+is what the player saw is a theory until seen on screen.
+Log: `eom transition: the host's own end-of-match flow held …`, then
+`… flow started … (… after the players)` after the last `(deferred)` line. In the
+client log `NotifyStreamingLevelUnload` must no longer come before
+`Starting initial stage : EYEndOfMatchStages::Init`.
+
 (The first attempt deferred only the stats RPC. The reports kept coming, 3 s
 before the deferred send: the gather runs at the transition, not at the stats.)
 

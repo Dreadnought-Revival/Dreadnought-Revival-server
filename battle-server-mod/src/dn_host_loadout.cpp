@@ -7981,12 +7981,28 @@ static bool SwitchOn(const char *envName, const char *markerFile);
 // transition, and the stats RPC right after it (the order that fixed the
 // black screen). Sent from the game mode's once-a-second timer, which keeps
 // running after the match (verified 2026-09-29: "sent ... (deferred)" lines).
+//
+// The HOST's own local player waits too, and goes LAST (2026-12-27). Its
+// end-of-match flow runs on the host like a client's: UnloadSublevels calls
+// LevelStreamingStatusChanged on every player controller (one "LogLevel:
+// ActivateLevel <map sublevel> 0 0 0" line per controller), so every client is
+// told to unload the map, and at LoadLevel/LoadContent the host's ships leave
+// the world ("is outside the world bounds", ReplicatedMovement NetSerialize
+// failures: all 1842 host logs of 12-26/27 that ran the flow, none earlier in
+// the match). While it ran at once and the real players were held 3 s, they
+// watched that on their battle screen: 2020 of 2044 client match ends unloaded
+// the map before their own flow started (median 2.6 s), 1638 also had ships
+// leave the world first (reported as "ship tumbles across screen"). Sent
+// right after the clients', the host's 1 s FadeToBlack means its unload
+// reaches a client after that client's screen has faded out.
+// THEORY, not seen on a screen: that this teardown is the tumbling reported.
 #define EOM_TRANSITION_DELAY_MS 3000
 struct PendingEomTransition {
   void *orbitComp;
   uint8_t *pc;
-  uint8_t *pri;
+  uint8_t *pri; // unused for the host's own local player
   DWORD due;
+  bool hostOwn; // the host's own local player: no stats RPC, sent last
 };
 static PendingEomTransition g_pendingEom[128];
 
@@ -8159,8 +8175,10 @@ static void ScoreboardCensus(uint8_t *pri) {
   }
 }
 
-// The deferred half: the game's own transition, then the stats RPC.
-static void SendEomTransition(void *orbitComp, uint8_t *pc, uint8_t *pri, const char *how) {
+// The deferred half: the game's own transition, then the stats RPC (not for the
+// host's own local player, whose "client RPC" would run in-process).
+static void SendEomTransition(void *orbitComp, uint8_t *pc, uint8_t *pri, const char *how,
+                              bool hostOwn = false) {
   bool ok = false;
   __try {
     ok = IsReadable(pc, OFF_PC_ORBIT_COMPONENT + 8) &&
@@ -8173,25 +8191,45 @@ static void SendEomTransition(void *orbitComp, uint8_t *pc, uint8_t *pri, const 
     return;
   }
   g_origClientStartEomTransition(orbitComp);
+  if (hostOwn) {
+    Logf("eom transition: the host's own end-of-match flow started (controller %p, %s); it unloads "
+         "the map for every client", pc, how);
+    return;
+  }
   Logf("eom transition: ClientStartEndOfMatchTransition sent to controller %p (%s)", pc, how);
   ScoreboardCensus(pri);
   SendTopPlayerMatchStats(pc, pri, how);
 }
 
-// Game thread, once a second (HookGameModeTimer).
+// Game thread, once a second (HookGameModeTimer). Remote players first; the
+// host's own local player only once none of them is still held.
 static void FlushPendingEomStats() {
   DWORD now = GetTickCount();
+  bool remoteHeld = false;
   for (auto &p : g_pendingEom) {
-    if (p.pc && (int32_t)(now - p.due) >= 0) {
+    if (!p.pc || p.hostOwn)
+      continue;
+    if ((int32_t)(now - p.due) < 0) {
+      remoteHeld = true;
+      continue;
+    }
+    PendingEomTransition q = p;
+    p.pc = nullptr;
+    SendEomTransition(q.orbitComp, q.pc, q.pri, "deferred");
+  }
+  if (remoteHeld)
+    return;
+  for (auto &p : g_pendingEom) {
+    if (p.pc && p.hostOwn && (int32_t)(now - p.due) >= 0) {
       PendingEomTransition q = p;
       p.pc = nullptr;
-      SendEomTransition(q.orbitComp, q.pc, q.pri, "deferred");
+      SendEomTransition(q.orbitComp, q.pc, q.pri, "after the players", true);
     }
   }
 }
 
 static void __fastcall HookClientStartEomTransition(void *orbitComp) {
-  uint8_t *pc = nullptr, *pri = nullptr;
+  uint8_t *pc = nullptr, *pri = nullptr, *hostPc = nullptr;
   __try {
     pc = *(uint8_t **)((uint8_t *)orbitComp + OFF_COMPONENT_OWNER);
     if (!IsReadable(pc, OFF_PC_ORBIT_COMPONENT + 8) ||
@@ -8200,7 +8238,8 @@ static void __fastcall HookClientStartEomTransition(void *orbitComp) {
            orbitComp);
       pc = nullptr;
     } else if (!*(void **)(pc + OFF_PC_NETCONNECTION)) {
-      pc = nullptr; // the host's own local player; its flow is not what anyone sees
+      hostPc = pc; // the host's own local player: held too, see above
+      pc = nullptr;
     } else {
       pri = *(uint8_t **)(pc + OFF_PC_PLAYER_STATE);
       if (!IsReadable(pri, 0x800)) {
@@ -8212,8 +8251,19 @@ static void __fastcall HookClientStartEomTransition(void *orbitComp) {
     Logf("eom stats: EXCEPTION reading the controller of %p", orbitComp);
     pc = nullptr;
   }
-  if (!pc) {
-    // Local player or unknown controller: transition now.
+  bool hostHeld = false;
+  if (hostPc) {
+    for (auto &p : g_pendingEom) {
+      if (!p.pc) {
+        p = {orbitComp, hostPc, nullptr, GetTickCount() + EOM_TRANSITION_DELAY_MS, true};
+        hostHeld = true;
+        Logf("eom transition: the host's own end-of-match flow held until the players' have started");
+        break;
+      }
+    }
+  }
+  if (!pc && !hostHeld) {
+    // Unknown controller, or no free slot for the host's own: transition now.
     g_origClientStartEomTransition(orbitComp);
   }
   // Rewards (ReportMatchResult writes them) -- before the deferred transition.
@@ -8222,7 +8272,7 @@ static void __fastcall HookClientStartEomTransition(void *orbitComp) {
     return;
   for (auto &p : g_pendingEom) {
     if (!p.pc) {
-      p = {orbitComp, pc, pri, GetTickCount() + EOM_TRANSITION_DELAY_MS};
+      p = {orbitComp, pc, pri, GetTickCount() + EOM_TRANSITION_DELAY_MS, false};
       Logf("eom transition: controller %p held for %d ms so its rewards replicate "
            "before the client's end-of-match init stage gathers them",
            pc, EOM_TRANSITION_DELAY_MS);
