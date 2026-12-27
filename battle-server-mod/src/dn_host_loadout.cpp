@@ -14978,6 +14978,65 @@ static void InstallSwitchedHook(const char *what, uintptr_t rva, void *detour,
 }
 
 // ---------------------------------------------------------------------------
+// The Missile Repeater's split (2026-12-27)
+//
+// Player report: the module's missiles vanish at the split, no small missiles.
+// At the split the game spawns a launcher (AYTurretActor, row
+// AB_AS_Pri_Missile_Repeater_Actor*: m_lifeTime 0.25 s) that fires the small
+// ones once its target search 0x272490 (.pdata 0x272490-0x272560 plus chunks;
+// only caller the turret tick 0x26A8B0) answers a target. One call looks at
+// ONE entry of the combat scene manager's ship list, which holds both teams.
+// A normal turret lives 20-50 s and has the time. This one starts looking
+// 0.13 s after the split (measured) and is gone at 0.25 s: 4-5 ships of 16 at
+// the 30 updates per second a host runs since 2026-12-23, 8 at 60.
+//
+// Measured on smoke hosts: at 30 updates/s 4 of 24 launchers fired, at 60
+// about half.
+//
+// So a launcher that lives under a second repeats the game's own search within
+// the update until it answers a target or every entry had its turn. Range,
+// line of sight, team and the missile's own target stay the game's checks, and
+// the first ship that passes them is still the one fired at.
+#define RVA_TURRET_FIND_TARGET 0x272490
+#define OFF_TURRET_LIFETIME 0x3E0      // AYDeployableActor::m_lifeTime
+#define OFF_TURRET_TARGET 0x4A0        // weak pointer: the target it has now
+#define OFF_TURRET_TARGET_TYPES 0x540  // TArray<EYTargetShipType>
+typedef void *(__fastcall *tTurretFindTarget)(uint8_t *turret);
+static tTurretFindTarget g_origTurretFindTarget = nullptr;
+
+static void *__fastcall HookTurretFindTarget(uint8_t *turret) {
+  void *target = g_origTurretFindTarget(turret);
+  if (target)
+    return target;
+  int looks = 1;
+  __try {
+    float life = *(float *)(turret + OFF_TURRET_LIFETIME);
+    if (!(life > 0.0f && life < 1.0f) || WeakObject((int32_t *)(turret + OFF_TURRET_TARGET)))
+      return nullptr;
+    uint8_t *scene = (uint8_t *)((tGetSceneManager)(g_base + RVA_COMBAT_SCENE_MANAGER))();
+    if (!scene)
+      return nullptr;
+    int most = 0; // the longest of the scene manager's three target lists
+    for (int off = 0x450; off <= 0x470; off += 0x10)
+      if (*(int32_t *)(scene + off) > most)
+        most = *(int32_t *)(scene + off);
+    int all = most * *(int32_t *)(turret + OFF_TURRET_TARGET_TYPES + 8);
+    if (all > 512)
+      all = 512;
+    for (; looks < all && !target; ++looks)
+      target = g_origTurretFindTarget(turret);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("missile split: EXCEPTION 0x%08X in the launcher's target search", GetExceptionCode());
+    return nullptr;
+  }
+  static int s_found = 0;
+  if (target && (++s_found <= 5 || s_found % 100 == 0))
+    Logf("missile split: %s found %s after %d looks in one update (%d so far)", ClassNameOf(turret),
+         ClassNameOf(target), looks, s_found);
+  return target;
+}
+
+// ---------------------------------------------------------------------------
 // Ship clicks as they arrive (2026-12-27)
 //
 // Players report they cannot select a ship; this host then only saw "picked no
@@ -15897,6 +15956,8 @@ static DWORD WINAPI Startup(LPVOID) {
                       (void *)&HookGetTableAsJSON, (void **)&g_origGetTableAsJSON);
   InstallSwitchedHook("ship clicks (AYPlayerController ship pick)", RVA_PLAYER_CLICKED_SHIP,
                       (void *)&HookPlayerClickedShip, (void **)&g_origPlayerClickedShip);
+  InstallSwitchedHook("missile split (short-lived launcher's target search)", RVA_TURRET_FIND_TARGET,
+                      (void *)&HookTurretFindTarget, (void **)&g_origTurretFindTarget);
   InstallSwitchedHook("flagship when no ship is picked (spawn loadout lookup)", RVA_SPAWN_LOADOUT_LOOKUP,
                       (void *)&HookSpawnLoadoutLookup, (void **)&g_origSpawnLoadoutLookup);
   // Always hooked since 2026-11-05: the fair-play damage check rides on it;

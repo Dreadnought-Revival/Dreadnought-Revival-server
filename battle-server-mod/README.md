@@ -2230,3 +2230,26 @@ take the active fleet on demand (`GetActiveFleetId` `0x345420`, callers
 Blueprint. The test: with the Veteran fleet selected in the hangar, join a
 squad whose leader queues Recruit; the ship selection must show the Recruit
 ships.
+
+## The Missile Repeater's split (added 2026-12-27)
+
+At the end of its flight, or 300 m from a target, a Missile Repeater missile
+spawns a launcher that lives 0.25 s and fires the small missiles at the first
+enemy its target search (`0x272490`) answers. That search looks at one ship per
+update, own ships included, and starts about 0.13 s after the split. At 30
+updates per second it got through 4-5 of 16 ships, so most launchers expired
+without firing and the missile seemed to vanish.
+
+The mod repeats the game's own search within one update for launchers that live
+under a second, until it answers a target or every ship had its turn. Range
+(2.4 km), line of sight and team stay the game's checks: with no enemy in reach
+a missile still ends without small ones.
+
+```text
+[dn-host-loadout] missile split: <launcher class> found <ship class> after <n> looks in one update (<n> so far)
+```
+
+The first five per host and every hundredth are logged.
+
+Smoke hosts (bots, Team Elimination map): launchers with an enemy in reach and
+in sight when the search started all fired. NOT verified live: how it looks on a player's screen.
