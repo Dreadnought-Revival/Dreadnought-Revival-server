@@ -14978,6 +14978,86 @@ static void InstallSwitchedHook(const char *what, uintptr_t rva, void *detour,
 }
 
 // ---------------------------------------------------------------------------
+// Ship clicks as they arrive (2026-12-27)
+//
+// Players report they cannot select a ship; this host then only saw "picked no
+// ship", which does not say whether the click never came or was dropped here.
+// ServerPlayerClickedShipLoadout's exec thunk (0x7722C0) calls the
+// controller's virtual +0xEE8 = 0x592200, a jmp to 0x58AC90
+// (.pdata 0x58AC90-0x58AD66; verified in the exe), so this hook sees every
+// click. 0x58AC90 drops one without a word when the controller has no loadout
+// manager, when the loadout is not found, or when the player's fleet does not
+// hold it (0x593980). Only logs; the game's own handling is unchanged.
+//
+// The client side, for reading the log: its HUD (0x54DCD0) sends nothing when
+// the clicked id equals the last one it handled (+0x818) or its own loadout
+// manager does not have the loadout.
+#define RVA_PLAYER_CLICKED_SHIP 0x58AC90
+typedef void(__fastcall *tPlayerClickedShip)(void *pc, void *id);
+static tPlayerClickedShip g_origPlayerClickedShip = nullptr;
+
+struct ShipClicks {
+  char pid[80];
+  int n;
+};
+static ShipClicks g_shipClicks[128]; // by pid, so a reused controller address is no problem
+
+static ShipClicks *ShipClicksFor(const char *pid, bool add) {
+  for (ShipClicks &c : g_shipClicks) {
+    if (strcmp(c.pid, pid) == 0)
+      return &c;
+    if (!c.pid[0]) { // slots fill in order and are never freed
+      if (!add)
+        return nullptr;
+      strncpy_s(c.pid, sizeof(c.pid), pid, _TRUNCATE);
+      return &c;
+    }
+  }
+  return nullptr;
+}
+
+static int ShipClickCount(const char *pid) {
+  ShipClicks *c = ShipClicksFor(pid, false);
+  return c ? c->n : 0;
+}
+
+static void __fastcall HookPlayerClickedShip(void *pc, void *id) {
+  char pid[80], want[256];
+  int n = 0;
+  bool log = false;
+  __try {
+    if (pc && id && IsReadable(id, sizeof(FNameMin)) && PlayerPIDForController((uint8_t *)pc, pid, sizeof(pid))) {
+      const char *t = NameText(*(FNameMin *)id);
+      strncpy_s(want, sizeof(want), t ? t : "?", _TRUNCATE);
+      ShipClicks *c = ShipClicksFor(pid, true);
+      n = c ? ++c->n : 0;
+      log = n <= 20 || n % 50 == 0; // someone clicking on and on must not fill the log
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    log = false;
+  }
+  g_origPlayerClickedShip(pc, id);
+  if (!log)
+    return;
+  __try {
+    uint8_t *mgr = (uint8_t *)HavocLoadoutManager(pc);
+    const char *res = "NOT taken: no loadout manager";
+    if (mgr && IsReadable(mgr + OFF_LOADOUT_MGR_ACTIVE, 8)) {
+      uint8_t *lo = *(uint8_t **)(mgr + OFF_LOADOUT_MGR_ACTIVE);
+      if (lo && IsReadable(lo + 0xB0, 8) && *(uint64_t *)(lo + 0xB0) == *(uint64_t *)id)
+        res = "active";
+      else if (!g_origFindLoadoutByID(mgr, (void **)id, 0))
+        res = "NOT taken: loadout not found";
+      else
+        res = lo ? "NOT taken: another ship stays active" : "NOT taken: no ship active";
+    }
+    Logf("ship click: %s clicked %s (click %d) -> %s", pid, want, n, res);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Logf("ship click: %s clicked %s (click %d) -> EXCEPTION reading the result", pid, want, n);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The flagship when a player picked no ship (2026-11-08)
 //
 // Operator 2026-11-08: a player joined a Legendary TDM, picked no ship in
@@ -15041,8 +15121,9 @@ static void *__fastcall HookSpawnLoadoutLookup(void *gameMode, void *pc) {
     }
     ((tActivateLoadout)(g_base + RVA_ACTIVATE_LOADOUT))(mgr, found, 1);
     lo = *(void **)(mgr + OFF_LOADOUT_MGR_ACTIVE);
-    Logf("flagship: %s picked no ship -> flagship %s %s", pid, idText,
-         lo == found ? "activated" : (lo ? "NOT activated (another loadout is active)" : "NOT activated"));
+    Logf("flagship: %s picked no ship -> flagship %s %s (ship clicks received: %d)", pid, idText,
+         lo == found ? "activated" : (lo ? "NOT activated (another loadout is active)" : "NOT activated"),
+         ShipClickCount(pid));
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     Logf("flagship: EXCEPTION for %s -- not spawned", pid);
     return nullptr;
@@ -15814,6 +15895,8 @@ static DWORD WINAPI Startup(LPVOID) {
                       (void *)&HookWeaponGroupLoadRow, (void **)&g_origWeaponGroupLoadRow);
   InstallSwitchedHook("balancing (GetTableAsJSON, /battle/tune)", RVA_GET_TABLE_AS_JSON,
                       (void *)&HookGetTableAsJSON, (void **)&g_origGetTableAsJSON);
+  InstallSwitchedHook("ship clicks (AYPlayerController ship pick)", RVA_PLAYER_CLICKED_SHIP,
+                      (void *)&HookPlayerClickedShip, (void **)&g_origPlayerClickedShip);
   InstallSwitchedHook("flagship when no ship is picked (spawn loadout lookup)", RVA_SPAWN_LOADOUT_LOOKUP,
                       (void *)&HookSpawnLoadoutLookup, (void **)&g_origSpawnLoadoutLookup);
   // Always hooked since 2026-11-05: the fair-play damage check rides on it;

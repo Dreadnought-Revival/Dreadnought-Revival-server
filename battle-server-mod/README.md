@@ -2147,6 +2147,14 @@ flagship of the match's fleet (`matches.fleet_type`), registers it like a picked
 ship, activates it and returns it. Log lines: `flagship: <pid> picked no ship ->
 flagship <id> activated`, or why not.
 
+Since 2026-12-27 every ship click that reaches the host is logged too (hook on
+`0x58AC90`, the body of `ServerPlayerClickedShipLoadout`): `ship click: <pid>
+clicked <id> (click n) -> active`, or `NOT taken: <why>`, and the flagship line
+ends with `(ship clicks received: n)`. `0` there for a player who says they
+clicked means their game never sent it: the client's HUD (`0x54DCD0`) sends
+nothing when the clicked id is the one it handled last, or when its own loadout
+manager does not have that loadout.
+
 ## Slots of players who left (added 2026-11-09)
 
 Every per-player table in the mod is keyed by a controller or player-state
