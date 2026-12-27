@@ -44,13 +44,24 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 // The native profileService only treats a response as a "real" error (non-null)
 // when the JSON body contains a "code" field with value <= -32000.
 // Without this, the launcher shows "Greybox service unavailable" instead of a real error.
+//
+// "error" is an object with the message, not a string (2026-12-27): the
+// launcher reads error.message and message into one struct, and a string there
+// made it drop the whole body and show its own guess. Players saw "the server
+// answered HTTP 503" instead of "ask a moderator to reset your password".
 func writeGreyboxError(w http.ResponseWriter, status int, code int, msg string) {
 	writeJSON(w, status, map[string]interface{}{
-		"error":   msg,
+		"error":   map[string]interface{}{"code": code, "message": msg},
 		"code":    code,
 		"message": msg,
 	})
 }
+
+// wrongSignIn answers an unknown name and a wrong password alike, so that it
+// cannot be used to find out who plays here. It names the mistakes players
+// made (2026-12-27): a mistyped account name, and signing in before creating
+// an account.
+const wrongSignIn = "Wrong name or password. Check the spelling or use your email. New? Create an account."
 
 // Login handles POST /auth/ — the Dreadnought launcher auth endpoint.
 //
@@ -171,7 +182,7 @@ func (h *Handler) loginPassword(w http.ResponseWriter, identifier, password stri
 		identifier, identifier, identifier, identifier,
 	).Scan(&user.ID, &user.Username, &user.Email, &user.PasswordHash)
 	if err == sql.ErrNoRows {
-		writeGreyboxError(w, http.StatusUnauthorized, -32006, "Invalid username or password")
+		writeGreyboxError(w, http.StatusUnauthorized, -32006, wrongSignIn)
 		return
 	}
 	if err != nil {
@@ -180,7 +191,7 @@ func (h *Handler) loginPassword(w http.ResponseWriter, identifier, password stri
 		return
 	}
 	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) != nil {
-		writeGreyboxError(w, http.StatusUnauthorized, -32006, "Invalid username or password")
+		writeGreyboxError(w, http.StatusUnauthorized, -32006, wrongSignIn)
 		return
 	}
 	h.Log.WithField(fieldUserID, user.ID).Info("password user logged in")

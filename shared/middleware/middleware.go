@@ -126,12 +126,31 @@ func (rl *RateLimiter) cleanupLoop() {
 	}
 }
 
+// clientIP is the address a request is counted under. Players reach the
+// services through the gateway on this machine, so the peer is loopback for
+// every one of them and they all shared one limit (2026-12-27: 10 sign-ins a
+// minute for the whole server). The gateway's reverse proxy appends the
+// player's address to X-Forwarded-For, so from a loopback peer the LAST entry
+// is taken; anything before it was sent by the player. From any other peer
+// the header is ignored.
+func clientIP(r *http.Request) string {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	if peer := net.ParseIP(ip); peer == nil || !peer.IsLoopback() {
+		return ip
+	}
+	forwarded := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	if last := net.ParseIP(strings.TrimSpace(forwarded[len(forwarded)-1])); last != nil {
+		return last.String()
+	}
+	return ip
+}
+
 func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			ip = r.RemoteAddr
-		}
+		ip := clientIP(r)
 		now := time.Now()
 		cutoff := now.Add(-rl.window)
 
@@ -152,7 +171,9 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 		rl.mu.Unlock()
 
 		if exceeded {
-			http.Error(w, `{"error":"rate limit exceeded"}`, http.StatusTooManyRequests)
+			// error.message is what the launcher shows (2026-12-27).
+			http.Error(w, `{"error":{"code":-32029,"message":"Too many attempts. Wait a minute and try again."},`+
+				`"code":-32029,"message":"Too many attempts. Wait a minute and try again."}`, http.StatusTooManyRequests)
 			return
 		}
 		next.ServeHTTP(w, r)
