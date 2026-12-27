@@ -516,7 +516,7 @@ func TestGatewayBootstrapPayloadsStayStructurallyComplete(t *testing.T) {
 			}
 
 			var payload map[string]any
-			if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			if err := json.Unmarshal(gatewayPlainBody(t, rec), &payload); err != nil {
 				t.Fatalf("decode gateway payload: %v", err)
 			}
 
@@ -636,7 +636,7 @@ func TestGatewayBootstrapOwnedInventoryAlignsWithMarketEntities(t *testing.T) {
 			}
 
 			var payload map[string]any
-			if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			if err := json.Unmarshal(gatewayPlainBody(t, rec), &payload); err != nil {
 				t.Fatalf("decode gateway payload: %v", err)
 			}
 
@@ -1106,12 +1106,70 @@ func TestGatewayMarketOfferCarriesTheFieldsTheClientReads(t *testing.T) {
 	}
 }
 
+// gatewayPlainBody is a market reply's JSON, inflated when it was sent in the
+// client's gzip form (Content-Type application/gzip).
+func gatewayPlainBody(t *testing.T, rec *httptest.ResponseRecorder) []byte {
+	t.Helper()
+	if rec.Header().Get("Content-Type") != "application/gzip" {
+		return rec.Body.Bytes()
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip header: %v", err)
+	}
+	plain, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("gunzip: %v", err)
+	}
+	return plain
+}
+
+// The retry of the virtual item catalog does not ask for gzip, and is the one
+// fetch a slow link needs small: it is compressed all the same, because the
+// client picks its reader from the reply's Content-Type alone.
+func TestGatewayCatalogRetryOfTheItemCatalogIsGzippedToo(t *testing.T) {
+	claims := gatewayTestClaims()
+	resetGatewayPlayerDataReady(t, testGatewayUserID)
+	setGatewayPlayerDataReadyState(testGatewayUserID, true)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/catalog/digital_items_vc", nil)
+	rec := httptest.NewRecorder()
+	handleGWCatalog(rec, req, claims)
+	if got := rec.Header().Get("Content-Type"); got != "application/gzip" {
+		t.Fatalf("Content-Type = %q, want application/gzip", got)
+	}
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("Content-Encoding = %q, want none", got)
+	}
+	if got, want := rec.Header().Get("Content-Length"), strconv.Itoa(rec.Body.Len()); got != want {
+		t.Fatalf("Content-Length = %q, body is %s bytes", got, want)
+	}
+	raw := rec.Body.Bytes()
+	plain := gatewayPlainBody(t, rec)
+	if isize := binary.LittleEndian.Uint32(raw[len(raw)-4:]); int(isize) != len(plain) {
+		t.Fatalf("gzip ISIZE = %d, body inflates to %d", isize, len(plain))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(plain, &payload); err != nil {
+		t.Fatalf("inflated body is not JSON: %v", err)
+	}
+
+	// The operator's switch still sends everyone plain JSON.
+	t.Setenv("DN_CATALOG_GZIP", "0")
+	rec = httptest.NewRecorder()
+	handleGWCatalog(rec, req, claims)
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("DN_CATALOG_GZIP=0 Content-Type = %q, want application/json", got)
+	}
+}
+
 // The market's gzip form is the client's own, not HTTP's: asked with
 // "Accept-Encoding: application/gzip", the reply is a raw gzip body under
 // "Content-Type: application/gzip" and no Content-Encoding. The client picks
 // its reader by that exact Content-Type (0x142AB32F0) and inflates the body
 // itself into a buffer of the gzip trailer's ISIZE (0x142ABC390); WinInet
-// never decodes. Asked without it, the reply stays plain JSON.
+// never decodes. Asked without it, the reply stays plain JSON (except the
+// virtual item catalog, below).
 func TestGatewayCatalogGzipIsTheClientsOwnForm(t *testing.T) {
 	claims := gatewayTestClaims()
 	resetGatewayPlayerDataReady(t, testGatewayUserID)

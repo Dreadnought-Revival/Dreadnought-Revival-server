@@ -608,14 +608,31 @@ func handleGWCatalog(w http.ResponseWriter, r *http.Request, claims jwt.MapClaim
 	// So the original backend must have answered this way, and the
 	// 2026-10-15 attempt failed only because it sent the standard form
 	// (Content-Encoding: gzip + application/json): the client parsed gzip
-	// bytes as JSON ("Could not turn response into json object"). Unverified
-	// live. A fetch without that Accept-Encoding gets plain JSON;
+	// bytes as JSON ("Could not turn response into json object"). Verified
+	// live 2026-11-05.
+	//
+	// CHANGED 2026-12-27: the virtual item catalog is gzipped for a request
+	// without that Accept-Encoding too. The client asks like that when it
+	// asks for the market again -- after a failed request (client log
+	// 2026-12-26: the re-sent requests carry no Accept-Encoding), and now and
+	// then minutes after a good one -- and was answered with 12x the bytes of
+	// the first fetch. A link too slow for the gzipped one could then never
+	// get the market: every price stayed 0 and nothing could be bought
+	// (2026-12-26: a 9.9 MB second fetch cut at the client's 180 s
+	// HttpTimeout, while the download held up that player's mmog replies).
+	// The handler of this catalog (0x142AB32F0, the only one for
+	// GetMarketItemCatalogVirtualCurrency) chooses its reader from the reply's
+	// Content-Type alone, not from what the request asked for. GUESS: that the
+	// second fetch inflates it like the first does -- read from the decompile,
+	// not seen in a client. The other catalogs are a few KB and stay as asked.
 	// DN_CATALOG_GZIP=0 sends plain JSON to everyone.
-	gzipped := os.Getenv("DN_CATALOG_GZIP") != "0" && strings.EqualFold(strings.TrimSpace(r.Header.Get("Accept-Encoding")), "application/gzip")
+	asked := strings.EqualFold(strings.TrimSpace(r.Header.Get("Accept-Encoding")), "application/gzip")
+	gzipped := os.Getenv("DN_CATALOG_GZIP") != "0" &&
+		(asked || gatewayCatalogResponseKey(r.URL.Path) == "item_catalog_virtual")
 	// The server's 15 s WriteTimeout covers the whole response, and it is too
-	// short for this one: every client fetches the catalog a second time
-	// without asking for compression (the full ~10 MB), and on slow links
-	// that never finished -- 25 "i/o timeout" failures on 2026-10-15, one
+	// short for this one: clients fetched the catalog again without asking
+	// for compression (the full ~10 MB), and on slow links that never
+	// finished -- 25 "i/o timeout" failures on 2026-10-15, one
 	// player retrying 20 times, each left with no prices until a restart.
 	// This response alone gets catalogWriteTimeout.
 	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(catalogWriteTimeout())); err != nil {

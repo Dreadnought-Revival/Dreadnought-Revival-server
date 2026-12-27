@@ -1499,7 +1499,12 @@ func persistUnlockItem(database *sql.DB, playerPID string, payload []byte) error
 		}
 		if affected, _ := result.RowsAffected(); affected == 0 {
 			// The ship does not have that much XP: record nothing, like a
-			// short free-XP balance below.
+			// short free-XP balance below. Logged: a client whose replies
+			// arrive late still shows the XP an earlier research spent and
+			// asks to spend it again, and the player only sees "failed"
+			// (2026-12-26, a report that no log line explained).
+			logrus.WithFields(logrus.Fields{"player": playerPID, "item_id": itemID, "ship": shipID, "ship_xp": shipXP}).
+				Info("mmog: YA_UnlockItem refused -- not enough ship XP")
 			return nil
 		}
 	}
@@ -1512,6 +1517,8 @@ func persistUnlockItem(database *sql.DB, playerPID string, payload []byte) error
 		if affected, _ := result.RowsAffected(); affected == 0 {
 			// Not enough free XP. Record nothing: leaving the unlock unrecorded
 			// is what keeps the client's view and ours in step.
+			logrus.WithFields(logrus.Fields{"player": playerPID, "item_id": itemID, "free_xp": freeXP}).
+				Info("mmog: YA_UnlockItem refused -- not enough free XP")
 			return nil
 		}
 	}
