@@ -125,13 +125,14 @@ What to look for in the host log:
 
 Hosts ran at 57-60 frames a second, the limit of a player's game, because they
 start as a listen server. The game's own config caps a server at
-`NetServerMaxTickRate=30`, so the mod sets `t.MaxFPS` to 30. It also replaces the
+`NetServerMaxTickRate=30`; the mod sets `t.MaxFPS`, to 30 at first and to 35 since
+2026-12-30 (players reported lag; a deliberate step off the original). It also replaces the
 frame limiter's busy wait with a real 1 ms sleep. Side by side: 16 bots in Team
-Elimination 24% of a core instead of 47%, Onslaught without players 15% instead
-of 35%. Log line: `frame limiter: sleeps instead of spinning; frame rate cap 30`.
+Elimination 24% of a core (at 30) instead of 47%, Onslaught without players 15% instead
+of 35%. Log line: `frame limiter: sleeps instead of spinning; frame rate cap 35`.
 
 `DN_HOST_MAX_FPS=<n>` in dn-dedicated's environment sets another cap, `0` none;
-then also set `DN_MAX_INSTANCES=14`, the automatic limit counts on 30.
+the automatic match limit follows by itself, it uses the measured CPU per match.
 
 ## The player's own fit
 

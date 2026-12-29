@@ -1288,10 +1288,14 @@ static int __fastcall HookGetNetMode(void *netDriver) {
 //
 // The game's own config caps a server at NetServerMaxTickRate=30 (in its
 // paks), but these hosts start as a listen server and got the player's limit,
-// SmoothedFrameRateRange up to 60. So they are capped at 30 with the engine's
-// own t.MaxFPS (setter 0x198B1B0). Measured side by side with 16 bots: 24% of a
-// core instead of 47%. DN_HOST_MAX_FPS=<n> sets another cap, 0 = none.
-#define HOST_MAX_FPS 30.0f
+// SmoothedFrameRateRange up to 60. So they are capped with the engine's own
+// t.MaxFPS (setter 0x198B1B0). Measured side by side with 16 bots: 24% of a
+// core at 30 instead of 47% at 60. DN_HOST_MAX_FPS=<n> sets another cap, 0 = none.
+//
+// 35 since 2026-12-30 (operator, players report lag); the original is 30. Live
+// hosts held their 30 at 22 matches, 6.9 of 12 cores. 40 would put the automatic
+// match limit (about 28 at 30) under the daily peak of 23-24 matches.
+#define HOST_MAX_FPS 35.0f
 #define RVA_PLATFORM_SLEEP 0xCC5C20
 #define RVA_LIMITER_SPIN_RETURN 0x1CA0BC8
 #define RVA_SET_MAX_FPS 0x198B1B0
@@ -15038,7 +15042,7 @@ static void InstallSwitchedHook(const char *what, uintptr_t rva, void *detour,
 // ONE entry of the combat scene manager's ship list, which holds both teams.
 // A normal turret lives 20-50 s and has the time. This one starts looking
 // 0.13 s after the split (measured) and is gone at 0.25 s: 4-5 ships of 16 at
-// the 30 updates per second a host runs since 2026-12-23, 8 at 60.
+// the 30 updates per second a host ran from 2026-12-23, 8 at 60.
 //
 // Measured on smoke hosts: at 30 updates/s 4 of 24 launchers fired, at 60
 // about half.
