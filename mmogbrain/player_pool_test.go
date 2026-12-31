@@ -155,15 +155,68 @@ func TestPoolKeepsASlowMember(t *testing.T) {
 			if !h.routineLeaveDue(p[1]) {
 				t.Fatal("the late leave is not expected")
 			}
+			squadHubInstance.drainPushes(p[1])
 			sendLeaveMatchmaking(p[1])
 			if queuedParty(t, p[1]) == "" {
 				t.Error("the late leave of the old match took them out of the search")
+			}
+			if s := squadStates(squadHubInstance.drainPushes(p[1])); s != "01" {
+				t.Errorf("after the late leave they were sent states %q, want the search again", s)
 			}
 			sendLeaveMatchmaking(p[1]) // a real cancel
 			if queuedParty(t, p[1]) != "" {
 				t.Error("a second leave did not take them out")
 			}
+			if s := squadStates(squadHubInstance.drainPushes(p[1])); s != "" {
+				t.Errorf("after cancelling they were sent states %q", s)
+			}
 		})
+	}
+}
+
+// The members' clients show the search: a squad record with no squad in it (the
+// client compares its ID with its own), idle first since it acts on a change.
+func TestPoolMembersSeeTheSearch(t *testing.T) {
+	_, p, told := poolTest(t, 3)
+	for _, m := range p {
+		squadHubInstance.drainPushes(m)
+	}
+	pressPlay(p[0])
+	fleet := testCount(t, `SELECT fleet_type FROM queue_entries WHERE user_id=?`, p[0])
+	for _, m := range p[1:] {
+		pushes := squadHubInstance.drainPushes(m)
+		if s := squadStates(pushes); s != "01" {
+			t.Fatalf("member was sent states %q, want idle then searching", s)
+		}
+		last := pushes[len(pushes)-1]
+		for field, want := range map[string]string{"ID": strings.Repeat("0", 32), "PIDLeader": strings.Repeat("0", 32),
+			"GameMode": "TDM", "FleetType": fmt.Sprint(fleet), "CancellingPlayerName": "", "PID": ""} {
+			if got := protocol.FirstStringField(last, field); got != want {
+				t.Errorf("%s = %q, want %q", field, got, want)
+			}
+		}
+	}
+	if s := squadStates(squadHubInstance.drainPushes(p[0])); s != "" {
+		t.Errorf("the lead, who pressed Play, was sent states %q", s)
+	}
+
+	// A member's Cancel is their own; the lead hears of it.
+	sendLeaveMatchmaking(p[1])
+	if l := told[p[0]]; !strings.Contains(l[len(l)-1], "stepped out") {
+		t.Errorf("the lead was told %q", l)
+	}
+	if n := testCount(t, `SELECT COUNT(*) FROM queue_entries`); n != 2 {
+		t.Errorf("%d queued after one member cancelled, want 2", n)
+	}
+	// The lead's Cancel ends it for the others.
+	squadHubInstance.drainPushes(p[2])
+	sendLeaveMatchmaking(p[0])
+	left := false
+	for _, m := range squadHubInstance.drainPushes(p[2]) {
+		left = left || rtOf(m) == "YA_LeftQueue"
+	}
+	if !left {
+		t.Error("the member's client still shows the search after the lead cancelled")
 	}
 }
 

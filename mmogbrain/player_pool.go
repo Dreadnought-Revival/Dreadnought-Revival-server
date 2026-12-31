@@ -27,11 +27,14 @@ import (
 // match, deals them over the teams at random, and fills the rest with other
 // players or bots.
 //
-// The members' clients are not told they are searching: the only message for
-// that, YA_SquadInfo State 1, needs a squad. YA_Connect does not need it. Its
-// handler (0x142A271F5) checks no matchmaking state, and a squad member whose
-// client ignored State 1 still travelled (see squad_matchmaking.go). So the
-// members are told in chat, and their connection is armed as for a squad.
+// The members' clients show the search too (2026-12-31, showSearching): the
+// message for it is a squad's, YA_SquadInfo State 1, sent with the empty squad
+// id a player without a squad has. They are told in chat as well, and their
+// connection is armed as for a squad.
+//
+// The match does not depend on it. The YA_Connect handler (0x142A271F5) checks
+// no matchmaking state, and a squad member whose client ignored State 1 still
+// travelled (see squad_matchmaking.go).
 // Nor does it need a client that asked for a match: on 2026-12-26 a match was
 // pushed 7 times to a player who had just signed in again and had not queued on
 // that connection, and all 7 have a result in that match afterwards.
@@ -377,7 +380,8 @@ func (h *poolHub) searchStarted(playerPID string, s poolSearch, gameMode string,
 	}
 	for _, m := range s.members {
 		squadHubInstance.armForMatch(m)
-		poolTell(m, fmt.Sprintf("%s queued your pool for %s (%s fleet). You join the match by yourself when it starts, so stay in the hangar. To stay out, type /pool leave.",
+		showSearching(m, gameMode, fleetType)
+		poolTell(m, fmt.Sprintf("%s queued your pool for %s (%s fleet). You join the match by yourself when it starts, so stay in the hangar. To stay out, press Cancel or type /pool leave.",
 			poolName(lead), mode, fleetTypeName(fleetType)))
 	}
 	text := fmt.Sprintf("Your pool is queued: %d players, spread over both teams.", 1+len(s.members))
@@ -387,6 +391,61 @@ func (h *poolHub) searchStarted(playerPID string, s poolSearch, gameMode string,
 	poolTell(lead, text)
 	logrus.WithFields(logrus.Fields{"player": lead, "pool": s.party, "members": 1 + len(s.members), "left_out": len(s.leftOut),
 		"mode": gameMode, "fleet_type": fleetType}).Info("pool: queued for matchmaking")
+}
+
+// noSquadID is the squad id of a client that is in no squad.
+const noSquadID = "00000000000000000000000000000000"
+
+// showSearching puts the client of a pool member, who did not press Play
+// themself, into the search: the Searching display with its cancel button, on
+// the fleet the pool plays.
+//
+// Read in the exe: the YA_SquadInfo handler (0x142A2BB64) drops a record whose
+// ID is not the client's own squad id (+0x3A18). An all-zero ID reads as none
+// (0x142A1D450), which is what a client without a squad has. State going 0 -> 1
+// calls OnSquadPulledIntoMatchmaking (0xAAC1A0: sets the fleet, then Searching)
+// if the player has a fleet of FleetType. No Users: with any, the client counts
+// as in a squad (+0x3A60) in its chat, friends and Play screens. The handler
+// acts on a CHANGE of State only and keeps the last one it was sent, so 0 goes
+// out first. YA_LeftQueue and YA_ServerStarting end the display as for a player
+// who pressed Play. For squad members this message is seen working in client
+// logs; with the empty id it is not seen in a client yet. A client that does
+// not take it stays as it was: idle until the match.
+func showSearching(playerPID, gameMode string, fleetType int32) {
+	pid := squadPID(normalizedPlayerStatePID(playerPID))
+	record := squad{id: noSquadID, leader: noSquadID, gameMode: gameMode, fleetType: int(fleetType)}
+	for _, state := range []int{0, 1} {
+		record.state = state
+		squadHubInstance.push(pid, buildSquadInfoPayload(&record))
+	}
+}
+
+// showSearchingAgain is for a member whose client has just been put back to
+// idle by the late leave of their last match, while the pool still searches.
+func (h *poolHub) showSearchingAgain(playerPID string) {
+	waiting := h.memberWaiting(playerPID)
+	if waiting.state != "waiting" {
+		return
+	}
+	var fleetType int32
+	if err := currentMmogPlayerStateDB().QueryRow(`SELECT fleet_type FROM queue_entries WHERE id=?`, waiting.entryID).Scan(&fleetType); err == nil {
+		showSearching(playerPID, waiting.gameMode, fleetType)
+	}
+}
+
+// memberCancelled tells a member who presses Cancel, and the lead, that the
+// pool searches on without them. Called before their entry is deleted.
+func (h *poolHub) memberCancelled(playerPID string) {
+	if h.memberWaiting(playerPID).state != "waiting" {
+		return
+	}
+	pid := squadPID(normalizedPlayerStatePID(playerPID))
+	name, members := h.membersOf(pid)
+	if len(members) == 0 {
+		return
+	}
+	poolTell(pid, "You stepped out of this search. You are still in pool "+name+" for the next one.")
+	poolTell(members[0], poolName(pid)+" stepped out of this search. The others in your pool are still searching.")
 }
 
 // memberWaiting is the search of the pool pid is in but does not lead, while it
