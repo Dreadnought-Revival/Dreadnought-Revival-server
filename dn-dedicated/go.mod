@@ -12,4 +12,6 @@
 // routes has to be mirrored here by hand. See internal/api.
 module dn-dedicated
 
-go 1.24
+go 1.26.0
+
+toolchain go1.27.5

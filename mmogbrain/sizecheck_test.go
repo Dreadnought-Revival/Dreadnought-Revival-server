@@ -259,7 +259,10 @@ var targetSizes = map[string]int{
 	// researches were in no record at all ("99999"). The budget is 28000
 	// (techTreeFrameBudget, the client's 32768-byte ring less margin; shipped
 	// 27,578 before), so this leaves 8.5 KB.
-	"YA_GetTechTree": 19503,
+	// 19503 -> 18292 (-1211): Go 1.27's zlib packs the same document smaller.
+	// The unpacked document is byte for byte the same (215,053 bytes, equal
+	// sha256 under Go 1.25.0 and 1.27.5, 2026-12-30).
+	"YA_GetTechTree": 18292,
 	// Was 1035, +185 after fixing int32-blindness (CurrentXP/CurrentRank/
 	// RankXP/XPToNextRank/NumUnlockedShips and per-ship shipID/xp/tier now
 	// numeric strings, matching the rest of this payload family).

@@ -30,8 +30,8 @@ done
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
-# mmogbrain builds through go.work, as the server does: on its own its go.mod
-# says Go 1.24 while a dependency needs 1.25. dn-dedicated is not in go.work.
+# mmogbrain builds through go.work, as the server does. dn-dedicated is not in
+# go.work.
 # The caller's GOWORK is replaced either way (the launcher's CI sets "off").
 export GOOS=windows GOARCH=amd64 GOWORK="$ROOT/go.work"
 # -trimpath and -s -w: no paths of the build machine in the programs.

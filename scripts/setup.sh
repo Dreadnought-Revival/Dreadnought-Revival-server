@@ -17,16 +17,17 @@ echo
 
 # ---------------------------------------------------------------- prerequisites
 if ! command -v go &>/dev/null; then
-  echo "[!] Go not found. Install Go 1.24+ from https://golang.org/dl/" >&2
+  echo "[!] Go not found. Install Go 1.26+ from https://golang.org/dl/" >&2
   exit 1
 fi
 GO_VERSION="$(go version | awk '{print $3}' | sed 's/^go//')"
 GO_MAJOR="${GO_VERSION%%.*}"
 GO_MINOR="$(echo "$GO_VERSION" | cut -d. -f2)"
-if [ "$GO_MAJOR" -lt 1 ] || { [ "$GO_MAJOR" -eq 1 ] && [ "$GO_MINOR" -lt 24 ]; }; then
-  # go.work declares go 1.25.0 and the modules declare 1.24.0. An older
-  # toolchain fails with a confusing "go.mod requires go >= ..." per module.
-  echo "[!] Go $GO_VERSION is too old; the workspace needs 1.24+." >&2
+if [ "$GO_MAJOR" -lt 1 ] || { [ "$GO_MAJOR" -eq 1 ] && [ "$GO_MINOR" -lt 21 ]; }; then
+  # go.work and every go.mod name the exact Go release in their "toolchain"
+  # line. Go 1.21 and newer download that release by themselves; an older one
+  # does not know the line and fails with a confusing error per module.
+  echo "[!] Go $GO_VERSION is too old; install Go 1.26 or newer." >&2
   exit 1
 fi
 echo "[OK] Go $GO_VERSION"

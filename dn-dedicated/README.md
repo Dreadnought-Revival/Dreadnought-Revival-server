@@ -12,7 +12,7 @@ entirely on its own.
 
 ## Build
 
-Needs Go 1.24+ (developed against 1.26.5). No third-party dependencies, so it
+Needs Go 1.26+ (built with 1.27.5, see the `toolchain` line in go.mod). No third-party dependencies, so it
 builds offline with no module cache:
 
 ```bash
