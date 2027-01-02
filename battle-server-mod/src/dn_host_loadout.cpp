@@ -935,9 +935,10 @@ static const char *FlownShipsFor(const char *pid) {
 // gave none (unreachable, timed out). Game thread only, like the buffers.
 static int g_httpLastStatus = 0;
 
-static bool HttpGetLoopbackRaw(const char *pathAndQuery, char *buf, int bufLen,
-                               const char **bodyOut, int *bodyLenOut) {
-  g_httpLastStatus = 0;
+// Any thread: everything it touches is the caller's.
+static bool HttpGetLoopbackEx(const char *pathAndQuery, char *buf, int bufLen,
+                              const char **bodyOut, int *bodyLenOut, DWORD timeoutMs, int *statusOut) {
+  *statusOut = 0;
   static bool s_wsa = false;
   if (!s_wsa) {
     WSADATA wd;
@@ -960,7 +961,6 @@ static bool HttpGetLoopbackRaw(const char *pathAndQuery, char *buf, int bufLen,
   SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == INVALID_SOCKET)
     return false;
-  DWORD timeoutMs = 2000;
   setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeoutMs, sizeof(timeoutMs));
   setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeoutMs, sizeof(timeoutMs));
   sockaddr_in a = {};
@@ -986,8 +986,8 @@ static bool HttpGetLoopbackRaw(const char *pathAndQuery, char *buf, int bufLen,
   buf[total] = 0;
   if (total < 12 || strncmp(buf, "HTTP/1.", 7) != 0)
     return false;
-  g_httpLastStatus = atoi(buf + 9);
-  if (g_httpLastStatus != 200)
+  *statusOut = atoi(buf + 9);
+  if (*statusOut != 200)
     return false;
   const char *b = strstr(buf, "\r\n\r\n");
   if (!b)
@@ -995,6 +995,12 @@ static bool HttpGetLoopbackRaw(const char *pathAndQuery, char *buf, int bufLen,
   *bodyOut = b + 4;
   *bodyLenOut = total - (int)(b + 4 - buf);
   return true;
+}
+
+// Game thread: waits up to 2 s, and the whole match waits with it.
+static bool HttpGetLoopbackRaw(const char *pathAndQuery, char *buf, int bufLen,
+                               const char **bodyOut, int *bodyLenOut) {
+  return HttpGetLoopbackEx(pathAndQuery, buf, bufLen, bodyOut, bodyLenOut, 2000, &g_httpLastStatus);
 }
 
 static bool HttpGetLoopback(const char *pathAndQuery, char *body, size_t bodyLen) {
@@ -6150,10 +6156,129 @@ static int MatchEventCount(void *pri, int event) {
 
 static void TakeFairPlayChecks(const char *pid, uint8_t *pc, uint8_t *pri, char *path, size_t pathLen);
 
-static void ReportMatchResult(void *orbitComp) {
-  // body: 8 KB since 2026-11-24 -- the hero lists (hero_*_xp_pools) come on
-  // top of a fleet of up to 64 ids and the elite allies' names.
+// The result is sent from a worker thread (2027-01-02). Until then the game
+// thread waited for every answer, and two things went wrong, both verified from
+// client_reports against the host logs of 12-31..01-02:
+//   - an answer slower than the 2 s limit was dropped although mmogbrain had
+//     paid it: no rewards were written, the client sent ShipXpError and its
+//     rewards page stayed empty (11 of 4044 match ends, 11 of the 14 reports);
+//   - with 5-10 players, each answer taking 0.2-1 s, the host ran at 8-9 updates
+//     a second instead of 34 for 4-5 s, so the 3 s the rewards get to replicate
+//     held few net updates (2 of the other 3 reports).
+// One worker, so mmogbrain sees the results in the order the players finished.
+// A result is idempotent per (match, player), so a request that got no answer
+// is sent again: a mmogbrain restart no longer loses results.
+#define RESULT_TRY_TIMEOUT_MS 10000 // one request
+#define RESULT_RETRY_FOR_MS 60000   // from the match end
+#define RESULT_JOBS 64
+enum { RESULT_FREE = 0, RESULT_QUEUED = 1, RESULT_DONE = 2 };
+struct ResultJob {
+  volatile LONG state; // worker: QUEUED -> DONE; game thread: the others
+  LONG seq;
+  void *orbitComp;
+  uint8_t *pc, *pri;
+  bool tooLate; // the client's end-of-match flow started without the answer
+  bool ok;
+  int status, tries;
+  DWORD queuedAt, tookMs;
   char pid[80], match[96], path[3584], body[8192];
+  char summary[768]; // the log line up to "->"
+};
+static ResultJob g_resultJobs[RESULT_JOBS];
+static HANDLE g_resultWake = nullptr;
+static LONG g_resultSeq = 0;
+
+static DWORD WINAPI ResultWorker(LPVOID) {
+  static char buf[sizeof(ResultJob::body) + 1024];
+  for (;;) {
+    ResultJob *job = nullptr;
+    for (auto &j : g_resultJobs)
+      if (InterlockedCompareExchange(&j.state, 0, 0) == RESULT_QUEUED && (!job || j.seq < job->seq))
+        job = &j;
+    if (!job) {
+      WaitForSingleObject(g_resultWake, INFINITE);
+      continue;
+    }
+    for (;;) {
+      const char *b = "";
+      int n = 0;
+      ++job->tries;
+      job->ok = HttpGetLoopbackEx(job->path, buf, (int)sizeof(buf), &b, &n, RESULT_TRY_TIMEOUT_MS, &job->status);
+      if (job->ok)
+        strncpy_s(job->body, sizeof(job->body), b, _TRUNCATE);
+      // 4xx is an answer; no answer and 5xx ("not recorded") are worth another try.
+      bool again = !job->ok && (job->status == 0 || job->status >= 500);
+      if (!again || GetTickCount() - job->queuedAt > RESULT_RETRY_FOR_MS)
+        break;
+      Sleep(1000);
+    }
+    job->tookMs = GetTickCount() - job->queuedAt;
+    InterlockedExchange(&job->state, RESULT_DONE);
+  }
+}
+
+// Game thread: a job to fill in, or null when all are taken or there is no
+// worker. It is invisible to the worker until QueueResultJob.
+static ResultJob *NewResultJob() {
+  if (!g_resultWake) {
+    HANDLE wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    if (!wake)
+      return nullptr;
+    g_resultWake = wake;
+    HANDLE th = CreateThread(nullptr, 0, ResultWorker, nullptr, 0, nullptr);
+    if (!th) {
+      g_resultWake = nullptr;
+      CloseHandle(wake);
+      return nullptr;
+    }
+    CloseHandle(th);
+  }
+  for (auto &j : g_resultJobs)
+    if (InterlockedCompareExchange(&j.state, 0, 0) == RESULT_FREE)
+      return &j;
+  return nullptr;
+}
+
+static void QueueResultJob(ResultJob *j) {
+  j->tooLate = j->ok = false;
+  j->status = j->tries = 0;
+  j->body[0] = 0;
+  j->seq = ++g_resultSeq;
+  j->queuedAt = GetTickCount();
+  InterlockedExchange(&j->state, RESULT_QUEUED);
+  SetEvent(g_resultWake);
+}
+
+// Game thread, with the answer (or without one): the rewards, then the log line.
+static void FinishMatchResult(ResultJob *j) {
+  if (j->ok && !j->tooLate && j->pri) {
+    bool here = false;
+    __try {
+      here = IsReadable(j->pc, OFF_PC_ORBIT_COMPONENT + 8) &&
+             *(void **)(j->pc + OFF_PC_ORBIT_COMPONENT) == j->orbitComp &&
+             *(uint8_t **)(j->pc + OFF_PC_PLAYER_STATE) == j->pri && IsReadable(j->pri, OFF_PRI_TEAM + 1);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+      here = false;
+    }
+    if (here)
+      WriteEomRewards(j->pri, j->body, j->match);
+    else
+      Logf("eom rewards: %s left before the result's answer; paid, not shown", j->pid);
+  } else if (j->ok && j->tooLate) {
+    Logf("eom rewards: answer for %s came after its end-of-match flow started; paid, not shown", j->pid);
+  }
+  for (char *c = j->body; *c; ++c)
+    if (*c == '\n') *c = ' ';
+  Logf("%s -> %s%s", j->summary, j->ok ? "mmogbrain: " : "FAILED (mmogbrain unreachable or refused)", j->body);
+  if (!j->ok || j->tries > 1 || j->tookMs > 2000)
+    Logf("match result: %s answer after %lu ms, %d tries, HTTP %d", j->pid, j->tookMs, j->tries, j->status);
+  if (j->ok)
+    ClearFlownShips(j->pid);
+}
+
+// Queues the player's result; null when nothing was queued (no pid, no match).
+static ResultJob *ReportMatchResult(void *orbitComp) {
+  char pid[80], match[96], path[3584];
   uint8_t *priOut = nullptr, *pcOut = nullptr;
   int kills = 0, deaths = 0, assists = 0, team = 0, result = 0, score = 0;
   const char *teamSource = "none";
@@ -6164,7 +6289,7 @@ static void ReportMatchResult(void *orbitComp) {
       if (!RememberedControllerPID(pc, pid, sizeof(pid))) {
         Logf("match result: controller %p has no DNPID (connection URL unreadable "
              "and no loadout was served to it); not reported", pc);
-        return;
+        return nullptr;
       }
       Logf("match result: controller %p -- DNPID not readable from the connection "
            "at match end; using %s from its loadout", pc, pid);
@@ -6172,7 +6297,7 @@ static void ReportMatchResult(void *orbitComp) {
     uint8_t *pri = *(uint8_t **)(pc + OFF_PC_PLAYER_STATE);
     if (!IsReadable(pri, OFF_PRI_TEAM + 1)) {
       Logf("match result: %s has no player state; not reported", pid);
-      return;
+      return nullptr;
     }
     priOut = pri;
     pcOut = pc;
@@ -6204,11 +6329,11 @@ static void ReportMatchResult(void *orbitComp) {
       Logf("match result: game state not found from PRI %p; reporting final=0", pri);
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     Logf("match result: EXCEPTION reading the result for %p", orbitComp);
-    return;
+    return nullptr;
   }
   if (!MatchIDFromCommandLine(match, sizeof(match))) {
     Logf("match result: no -MatchID= on the command line; not reported");
-    return;
+    return nullptr;
   }
   if (s_round > 1) {
     size_t ml = strlen(match);
@@ -6300,18 +6425,24 @@ static void ReportMatchResult(void *orbitComp) {
   // Fair-play checks: speed and damage counters (see TakeFairPlayChecks).
   if (priOut)
     TakeFairPlayChecks(pid, pcOut, priOut, path, sizeof(path));
-  bool ok = HttpGetLoopback(path, body, sizeof(body));
-  if (ok && priOut)
-    WriteEomRewards(priOut, body, match);
-  for (char *c = body; *c; ++c)
-    if (*c == '\n') *c = ' ';
-  Logf("match result: %s team %d (%s) final %d kills %d deaths %d assists %d damage %d "
-       "score %d healing %d event xp %lld credits %lld (%d events) ships [%s] -> %s%s",
-       pid, team, teamSource, result, kills, deaths, assists, (int)damage, score, (int)healing,
-       (long long)evXp, (long long)evCr, evN, FlownShipsFor(pid),
-       ok ? "mmogbrain: " : "FAILED (mmogbrain unreachable or refused)", ok ? body : "");
-  if (ok)
-    ClearFlownShips(pid);
+  ResultJob *j = NewResultJob();
+  if (!j) {
+    Logf("match result: %s NOT reported, no free slot or worker", pid);
+    return nullptr;
+  }
+  j->orbitComp = orbitComp;
+  j->pc = pcOut;
+  j->pri = priOut;
+  strncpy_s(j->pid, sizeof(j->pid), pid, _TRUNCATE);
+  strncpy_s(j->match, sizeof(j->match), match, _TRUNCATE);
+  strncpy_s(j->path, sizeof(j->path), path, _TRUNCATE);
+  _snprintf_s(j->summary, sizeof(j->summary), _TRUNCATE,
+              "match result: %s team %d (%s) final %d kills %d deaths %d assists %d damage %d "
+              "score %d healing %d event xp %lld credits %lld (%d events) ships [%s]",
+              pid, team, teamSource, result, kills, deaths, assists, (int)damage, score, (int)healing,
+              (long long)evXp, (long long)evCr, evN, FlownShipsFor(pid));
+  QueueResultJob(j);
+  return j;
 }
 
 // ---------------------------------------------------------------------------
@@ -8000,13 +8131,20 @@ static bool SwitchOn(const char *envName, const char *markerFile);
 // right after the clients', the host's 1 s FadeToBlack means its unload
 // reaches a client after that client's screen has faded out.
 // THEORY, not seen on a screen: that this teardown is the tumbling reported.
+//
+// The 3 s count from the moment the rewards are written. The answer that
+// carries them comes from a worker thread (ResultJob), so a player is first
+// held until it is there, at most EOM_RESULT_WAIT_MS; after that the flow
+// starts without rewards, and the result is still paid.
 #define EOM_TRANSITION_DELAY_MS 3000
+#define EOM_RESULT_WAIT_MS 15000
 struct PendingEomTransition {
   void *orbitComp;
   uint8_t *pc;
   uint8_t *pri; // unused for the host's own local player
-  DWORD due;
+  DWORD due;    // while job is set: when to stop waiting for it
   bool hostOwn; // the host's own local player: no stats RPC, sent last
+  ResultJob *job;
 };
 static PendingEomTransition g_pendingEom[128];
 
@@ -8209,6 +8347,17 @@ static void SendEomTransition(void *orbitComp, uint8_t *pc, uint8_t *pri, const 
 // host's own local player only once none of them is still held.
 static void FlushPendingEomStats() {
   DWORD now = GetTickCount();
+  for (auto &j : g_resultJobs) {
+    if (InterlockedCompareExchange(&j.state, 0, 0) != RESULT_DONE)
+      continue;
+    FinishMatchResult(&j);
+    for (auto &p : g_pendingEom)
+      if (p.pc && p.job == &j) {
+        p.job = nullptr;
+        p.due = now + EOM_TRANSITION_DELAY_MS;
+      }
+    InterlockedExchange(&j.state, RESULT_FREE);
+  }
   bool remoteHeld = false;
   for (auto &p : g_pendingEom) {
     if (!p.pc || p.hostOwn)
@@ -8216,6 +8365,10 @@ static void FlushPendingEomStats() {
     if ((int32_t)(now - p.due) < 0) {
       remoteHeld = true;
       continue;
+    }
+    if (p.job) {
+      p.job->tooLate = true; // game thread only; the worker never reads it
+      Logf("eom transition: no answer for %s in %d ms; starting without rewards", p.job->pid, EOM_RESULT_WAIT_MS);
     }
     PendingEomTransition q = p;
     p.pc = nullptr;
@@ -8259,7 +8412,7 @@ static void __fastcall HookClientStartEomTransition(void *orbitComp) {
   if (hostPc) {
     for (auto &p : g_pendingEom) {
       if (!p.pc) {
-        p = {orbitComp, hostPc, nullptr, GetTickCount() + EOM_TRANSITION_DELAY_MS, true};
+        p = {orbitComp, hostPc, nullptr, GetTickCount() + EOM_TRANSITION_DELAY_MS, true, nullptr};
         hostHeld = true;
         Logf("eom transition: the host's own end-of-match flow held until the players' have started");
         break;
@@ -8270,19 +8423,24 @@ static void __fastcall HookClientStartEomTransition(void *orbitComp) {
     // Unknown controller, or no free slot for the host's own: transition now.
     g_origClientStartEomTransition(orbitComp);
   }
-  // Rewards (ReportMatchResult writes them) -- before the deferred transition.
-  ReportMatchResult(orbitComp);
-  if (!pc)
+  // Rewards (FinishMatchResult writes them) -- before the deferred transition.
+  ResultJob *job = ReportMatchResult(orbitComp);
+  if (!pc) {
+    if (job)
+      job->tooLate = true; // its transition has gone out above
     return;
+  }
   for (auto &p : g_pendingEom) {
     if (!p.pc) {
-      p = {orbitComp, pc, pri, GetTickCount() + EOM_TRANSITION_DELAY_MS, false};
-      Logf("eom transition: controller %p held for %d ms so its rewards replicate "
-           "before the client's end-of-match init stage gathers them",
+      p = {orbitComp, pc, pri, GetTickCount() + (job ? EOM_RESULT_WAIT_MS : EOM_TRANSITION_DELAY_MS), false, job};
+      Logf("eom transition: controller %p held until %d ms after its rewards are written, so they "
+           "replicate before the client's end-of-match init stage gathers them",
            pc, EOM_TRANSITION_DELAY_MS);
       return;
     }
   }
+  if (job)
+    job->tooLate = true;
   SendEomTransition(orbitComp, pc, pri, "queue full, immediate");
 }
 

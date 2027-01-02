@@ -336,6 +336,11 @@ match result (above), the mod writes mmogbrain's payout into them:
   `m_shipsXP` (one `YMatchShipXP` per fleet ship: id, ship XP pools, free XP
   pools), `m_finalized` `+0x118`, `m_battleID`.
 
+The report is sent from a worker thread (since 2027-01-02), so the match keeps
+running while mmogbrain answers. A player's end-of-match flow starts 3 s after
+the rewards are written, or after 15 s without an answer; a request that gets no
+answer is repeated for 60 s (the result is idempotent per match and player).
+
 `/battle/result` returns `credit_pools`, `xp_pools`, `ship_xp_pools`,
 `fleet_ships` and `flown_ships` for it. Log:
 `eom rewards: PRI ... written -- scoring pool credits N xp N, N fleet ships (N flown), both finalized`.
